@@ -9,6 +9,7 @@ import type { Database, Json } from "@/lib/supabase/types";
 import type { BusinessRole } from "../../server/resolve-owner-business";
 import { canActOnRole, ROLE_CHANGE_ROLES } from "../roles";
 import type { ChangeRoleInput, InviteInput } from "../schemas";
+import { assertStaffRollback, assertStaffTransition } from "../status";
 import type { ActionResult, StaffRosterItem, StaffStatus } from "../types";
 import { STAFF_AUDIT_ACTIONS, writeStaffAuditRow } from "./audit";
 import { sendStaffInviteEmail } from "./notify";
@@ -316,7 +317,7 @@ export async function inviteStaff(
         input.role === "owner"
           ? "Ownership cannot be granted by invite. Transfer ownership from settings instead."
           : actor.role === "manager"
-            ? "A manager can only invite a staff member."
+            ? "A manager can only invite a cashier."
             : "You cannot invite that role.",
     };
   }
@@ -441,6 +442,7 @@ async function reinviteExisting(
     };
   }
 
+  assertStaffTransition(existing.status as StaffStatus, "invited");
   const { data: reactivated, error: writeError } = await supabase
     .from("business_staff")
     .update({
@@ -481,7 +483,9 @@ async function reinviteExisting(
           invite_token: existing.invite_token,
           invite_expires_at: existing.invite_expires_at,
         })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        // Undo the reactivation only if the row is still the 'invited' it became.
+        .eq("status", "invited");
       if (error !== null) {
         console.error(
           `[businesses/staff] UNAUDITED CHANGE: reactivation of invite ${existing.id} could not be recorded and could not be reverted`,
@@ -575,12 +579,13 @@ export async function revokeInvite(
     return {
       ok: false,
       code: "NOT_ALLOWED",
-      message: "A manager can only revoke a staff invite.",
+      message: "A manager can only revoke a cashier invite.",
     };
   }
 
   // CAS on status='invited': loses cleanly to a concurrent accept rather than
   // clobbering a row that just became 'active'.
+  assertStaffTransition("invited", "disabled");
   const { data: updated, error: writeError } = await supabase
     .from("business_staff")
     .update({ status: "disabled", invite_token: null, updated_by: actor.userId })
@@ -625,19 +630,133 @@ async function revertToInvited(
   staffId: string,
   original: BusinessStaffRow,
 ): Promise<void> {
+  assertStaffRollback("disabled", "invited");
   const { error } = await supabase
     .from("business_staff")
     .update({
       status: original.status,
       invite_token: original.invite_token,
     })
-    .eq("id", staffId);
+    .eq("id", staffId)
+    // Undo the revoke only if the row is still the 'disabled' it left behind.
+    .eq("status", "disabled");
   if (error !== null) {
     console.error(
       `[businesses/staff] UNAUDITED CHANGE: revoke of ${staffId} could not be recorded and could not be reverted`,
       error,
     );
   }
+}
+
+/**
+ * Removes an ACTIVE member (onboarding spec 2026-11-10, section 1). Same
+ * target-role rule as inviting and revoking (`canActOnRole`): an owner removes
+ * a manager, marketing or cashier; a manager removes a cashier only.
+ *
+ * NO SELF-REMOVAL CHECK IS NEEDED, and that is by construction rather than by
+ * omission: the owner row is refused outright below, and `canActOnRole` never
+ * lets a manager act on a manager or a cashier act on anyone, so no actor can
+ * reach their own row. The owner refusal is OWNER_REQUIRED for the reason
+ * `changeRole` gives - it would leave the tenant with zero owners.
+ *
+ * The row is disabled, not deleted (CLAUDE.md: soft delete by default), which
+ * is also what makes the member re-invitable: `disabled -> invited` already
+ * exists for revoked invites and `reinviteExisting` handles it.
+ */
+export async function removeMember(
+  business: Business,
+  actor: StaffActor,
+  staffId: string,
+): Promise<ActionResult<undefined>> {
+  const supabase = createServiceRoleClient();
+  if (supabase === null) {
+    console.error("[businesses/staff] no service-role key: removal could not be written");
+    return UNAVAILABLE;
+  }
+
+  const { data: existing, error: readError } = await supabase
+    .from("business_staff")
+    .select(ROSTER_COLUMNS)
+    .eq("id", staffId)
+    .eq("business_id", business.id)
+    .eq("status", "active")
+    .maybeSingle<BusinessStaffRow>();
+
+  if (readError !== null) {
+    console.error("[businesses/staff] removal read failed", readError);
+    return { ok: false, message: "Could not read that team member." };
+  }
+  if (existing === null) {
+    return { ok: false, message: "That team member was not found, or was already removed." };
+  }
+  if (existing.role === "owner") {
+    return { ok: false, code: "OWNER_REQUIRED", message: "The owner cannot be removed." };
+  }
+  if (!canActOnRole(actor.role, existing.role as BusinessRole)) {
+    return {
+      ok: false,
+      code: "NOT_ALLOWED",
+      message:
+        actor.role === "manager"
+          ? "A manager can only remove a cashier."
+          : "Only an owner or manager can remove a team member.",
+    };
+  }
+
+  // CAS on status='active' and role<>'owner': loses cleanly to a concurrent
+  // removal, and can never disable the owner row even if the role changed
+  // between the read above and this write.
+  assertStaffTransition("active", "disabled");
+  const { data: updated, error: writeError } = await supabase
+    .from("business_staff")
+    .update({ status: "disabled", updated_by: actor.userId })
+    .eq("id", staffId)
+    .eq("status", "active")
+    .neq("role", "owner")
+    .select(ROSTER_COLUMNS)
+    .maybeSingle<BusinessStaffRow>();
+
+  if (writeError !== null) {
+    console.error("[businesses/staff] removal write failed", writeError);
+    return { ok: false, message: "Could not remove that team member." };
+  }
+  if (updated === null) {
+    return { ok: false, message: "That team member changed while you were working. Refresh and try again." };
+  }
+
+  const audit = await writeStaffAuditRow(supabase, {
+    businessId: business.id,
+    staffId,
+    action: STAFF_AUDIT_ACTIONS.removed,
+    actorId: actor.userId,
+    actorRole: actor.role,
+    before: { status: "active", role: existing.role } as Json,
+    after: { status: "disabled" } as Json,
+    reason: null,
+    requestId: null,
+  });
+
+  if (!audit.ok) {
+    assertStaffRollback("disabled", "active");
+    const { error } = await supabase
+      .from("business_staff")
+      .update({ status: "active" })
+      .eq("id", staffId)
+      // Undo the removal only if the row is still the 'disabled' it became.
+      .eq("status", "disabled");
+    if (error !== null) {
+      console.error(
+        `[businesses/staff] UNAUDITED CHANGE: removal of ${staffId} could not be recorded and could not be reverted`,
+        error,
+      );
+    }
+    return {
+      ok: false,
+      message: "This removal could not be recorded, so it was undone. Try again.",
+    };
+  }
+
+  return { ok: true };
 }
 
 /** Changes an active member's role. Owner-only (doc 01: "Change staff roles":
@@ -887,6 +1006,7 @@ export async function acceptInvite(
     };
   }
 
+  assertStaffTransition("invited", "active");
   const { data: updated, error: writeError } = await supabase
     .from("business_staff")
     .update({ status: "active", invite_token: null, updated_by: sessionUserId })
@@ -921,10 +1041,13 @@ export async function acceptInvite(
   });
 
   if (!audit.ok) {
+    assertStaffRollback("active", "invited");
     const { error } = await supabase
       .from("business_staff")
       .update({ status: "invited", invite_token: token })
-      .eq("id", row.id);
+      .eq("id", row.id)
+      // Undo the accept only if the row is still the 'active' it became.
+      .eq("status", "active");
     if (error !== null) {
       console.error(
         `[businesses/staff] UNAUDITED CHANGE: accept of ${row.id} could not be recorded and could not be reverted`,

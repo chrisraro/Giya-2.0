@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiCard } from "@/components/business/kpi-card";
@@ -15,6 +16,8 @@ import {
 import { loadActivationFacts } from "@/features/businesses/activation/server/state";
 import { GoLiveCard } from "@/features/businesses/activation/components/go-live-card";
 import { resolvePortalContext } from "@/features/businesses/server/portal-context";
+import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
+import { CASHIER_ROLES } from "@/features/businesses/staff/roles";
 import { getBaseRule } from "@/features/campaigns/server/repo";
 import { RoutingBreakdownPanel } from "@/features/receipts/components/routing-breakdown-panel";
 import { resolveReviewerContext } from "@/features/receipts/review/access";
@@ -72,6 +75,13 @@ function ReviewQueueTile({ pending }: { pending: number }) {
  * accepts a business id from the URL or from a prop.
  */
 export default async function BusinessDashboardPage() {
+  // The dashboard is where sign-in, the brand link and a stale bookmark all
+  // land, and none of it is a cashier's to act on. Their portal is the redeem
+  // scanner (onboarding spec 2026-11-10, section 1), so they are sent there.
+  if ((await resolveStaffContext(CASHIER_ROLES)) !== null) {
+    redirect("/business/redeem");
+  }
+
   const portal = await resolvePortalContext();
 
   // Memoized per request alongside the portal layout's own call, so the tile

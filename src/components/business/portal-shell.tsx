@@ -29,6 +29,7 @@ export function PortalShell({
   userName = null,
   userInitials = null,
   businessName = null,
+  role = null,
 }: {
   children: React.ReactNode;
   /**
@@ -45,6 +46,8 @@ export function PortalShell({
   userName?: string | null;
   userInitials?: string | null;
   businessName?: string | null;
+  /** The caller's role; a cashier gets a redeem-only rail (see Sidebar). */
+  role?: string | null;
 }) {
   const pathname = usePathname();
   // The decision screen is a child route, so the topbar title has to fall back
@@ -68,6 +71,7 @@ export function PortalShell({
         mobileOpen={mobileNavOpen}
         onMobileClose={closeMobileNav}
         pendingReviewCount={pendingReviewCount}
+        role={role}
       />
       <div className="flex min-h-dvh flex-col lg:pl-60">
         <Topbar

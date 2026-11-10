@@ -22,6 +22,14 @@ const NAV_ITEMS = [
   { href: "/business/settings", label: "Settings", icon: "settings" },
 ] as const;
 
+/**
+ * A cashier's whole portal is the redeem scanner (onboarding spec 2026-11-10,
+ * section 1), so their rail lists that and nothing they would be turned away
+ * from. This is navigation, not authorization: each screen keeps its own
+ * server-side role gate.
+ */
+const CASHIER_HREFS: readonly string[] = ["/business/redeem"];
+
 /** Above this the badge reads "99+", matching PENDING_COUNT_CAP in the queue reader. */
 const BADGE_CAP = 99;
 
@@ -42,22 +50,28 @@ export interface SidebarProps {
    * surface that can explain it.
    */
   pendingReviewCount?: number | null;
+  /** The caller's `business_staff.role`. Only `staff` (cashier) narrows the rail. */
+  role?: string | null;
 }
 
 function NavList({
   pendingReviewCount = 0,
   pathname,
+  role = null,
   onNavigate = () => {},
 }: {
   pathname: string;
   pendingReviewCount?: number | null;
+  role?: string | null;
   onNavigate?: () => void;
 }) {
+  const items =
+    role === "staff" ? NAV_ITEMS.filter((item) => CASHIER_HREFS.includes(item.href)) : NAV_ITEMS;
   // Null (unreadable) and 0 (nothing waiting) both come out as no badge.
   const pending = pendingReviewCount ?? 0;
   return (
     <ul className="flex flex-col gap-1">
-      {NAV_ITEMS.map((item) => {
+      {items.map((item) => {
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         const badge = item.href === RECEIPTS_HREF && pending > 0;
         const badgeLabel = pending > BADGE_CAP ? `${BADGE_CAP}+` : String(pending);
@@ -107,7 +121,7 @@ function NavList({
  * scoped to the drawer, body scroll lock while open, and focus returning to
  * the trigger via `onMobileClose`.
  */
-export function Sidebar({ mobileOpen, onMobileClose, pendingReviewCount = null }: SidebarProps) {
+export function Sidebar({ mobileOpen, onMobileClose, pendingReviewCount = null, role = null }: SidebarProps) {
   const pathname = usePathname();
   const reduce = useReducedMotion();
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -177,7 +191,7 @@ export function Sidebar({ mobileOpen, onMobileClose, pendingReviewCount = null }
         >
           <Logo variant="lockup" />
         </Link>
-        <NavList pathname={pathname} pendingReviewCount={pendingReviewCount} />
+        <NavList pathname={pathname} pendingReviewCount={pendingReviewCount} role={role} />
       </nav>
 
       {/* Mobile drawer */}
@@ -234,6 +248,7 @@ export function Sidebar({ mobileOpen, onMobileClose, pendingReviewCount = null }
               <NavList
                 pathname={pathname}
                 pendingReviewCount={pendingReviewCount}
+                role={role}
                 onNavigate={onMobileClose}
               />
             </motion.nav>

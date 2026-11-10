@@ -90,6 +90,18 @@ export async function revokeInviteAction(staffId: unknown): Promise<ActionResult
   return result;
 }
 
+export async function removeStaffAction(staffId: unknown): Promise<ActionResult<undefined>> {
+  const auth = await requireRosterAccess();
+  if (!auth.ok) return auth.result;
+
+  const parsedId = staffIdSchema.safeParse(staffId);
+  if (!parsedId.success) return { ok: false, message: "Invalid team member." };
+
+  const result = await service.removeMember(auth.business, auth.actor, parsedId.data);
+  if (result.ok) revalidatePath(STAFF_PATH);
+  return result;
+}
+
 export async function changeStaffRoleAction(input: unknown): Promise<ActionResult<StaffRosterItem>> {
   const auth = await requireRosterAccess();
   if (!auth.ok) return auth.result;

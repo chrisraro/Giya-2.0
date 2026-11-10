@@ -15,6 +15,7 @@ vi.mock("../actions", () => ({
   inviteStaffAction: vi.fn(),
   revokeInviteAction: vi.fn(),
   changeStaffRoleAction: vi.fn(),
+  removeStaffAction: vi.fn(),
 }));
 
 function staffRow(overrides: Partial<StaffRosterItem> = {}): StaffRosterItem {
@@ -48,8 +49,8 @@ describe("StaffManager: the roster", () => {
     renderManager();
 
     expect(screen.getByText("kim@example.com")).toBeInTheDocument();
-    // "Staff" also names the page's own <h1>; scope to the role badge.
-    expect(screen.getAllByText("Staff")).toHaveLength(2);
+    // The `staff` role is shown to people as "Cashier" (onboarding spec, 1).
+    expect(screen.getByText("Cashier")).toBeInTheDocument();
     expect(screen.getByText("Invited")).toBeInTheDocument();
   });
 
@@ -86,14 +87,13 @@ describe("StaffManager: the roster", () => {
 });
 
 describe("StaffManager: who may invite, and into which roles", () => {
-  it("an owner sees Invite, offering every non-owner role", () => {
+  it("an owner sees Invite, offering manager and cashier", () => {
     renderManager({ actorRole: "owner" });
 
     fireEvent.click(screen.getByRole("button", { name: "Invite" }));
 
     expect(screen.getByRole("radio", { name: "Manager" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Marketing" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Staff" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Cashier" })).toBeInTheDocument();
   });
 
   it("a manager sees Invite too, but ONLY the staff role", () => {
@@ -104,7 +104,7 @@ describe("StaffManager: who may invite, and into which roles", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Invite" }));
 
-    expect(screen.getByRole("radio", { name: "Staff" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Cashier" })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Manager" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Marketing" })).not.toBeInTheDocument();
   });
@@ -234,19 +234,19 @@ describe("StaffManager: role change", () => {
   it("changing the select calls the action with the row id and new role", async () => {
     vi.mocked(actions.changeStaffRoleAction).mockResolvedValue({
       ok: true,
-      data: staffRow({ role: "marketing" }),
+      data: staffRow({ role: "staff" }),
     });
     renderManager({
       actorRole: "owner",
       roster: [staffRow({ id: "row-3", status: "active", role: "manager", invitedEmail: null })],
     });
 
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "marketing" } });
+    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "staff" } });
 
     await waitFor(() =>
       expect(actions.changeStaffRoleAction).toHaveBeenCalledWith({
         staffId: "row-3",
-        role: "marketing",
+        role: "staff",
       }),
     );
   });
@@ -267,5 +267,65 @@ describe("StaffManager: role change", () => {
     });
 
     expect(screen.queryByLabelText("Role")).not.toBeInTheDocument();
+  });
+});
+
+describe("StaffManager: removing an active member", () => {
+  it("asks for confirmation before calling the remove action", async () => {
+    vi.mocked(actions.removeStaffAction).mockResolvedValue({ ok: true });
+    renderManager({ roster: [staffRow({ status: "active", invitedEmail: "kim@example.com" })] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    // One click must never remove someone: the first press only arms it.
+    expect(actions.removeStaffAction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
+    await waitFor(() => expect(actions.removeStaffAction).toHaveBeenCalledWith("staff-row-1"));
+  });
+
+  it("can be cancelled without removing anyone", () => {
+    renderManager({ roster: [staffRow({ status: "active" })] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(actions.removeStaffAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
+  it("never offers to remove the owner", () => {
+    renderManager({ roster: [staffRow({ status: "active", role: "owner" })] });
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+  });
+
+  it("a manager can remove a cashier but not another manager", () => {
+    renderManager({
+      actorRole: "manager",
+      roster: [
+        staffRow({ id: "a", status: "active", role: "staff" }),
+        staffRow({ id: "b", status: "active", role: "manager", invitedEmail: "m@example.com" }),
+      ],
+    });
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  });
+
+  it("shows the refusal on the row when the remove fails", async () => {
+    vi.mocked(actions.removeStaffAction).mockResolvedValue({ ok: false, message: "Could not remove." });
+    renderManager({ roster: [staffRow({ status: "active" })] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not remove.");
+  });
+});
+
+describe("StaffManager: the marketing role is not offered", () => {
+  it("leaves marketing out of the invite dialog", () => {
+    renderManager();
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+
+    expect(screen.getByRole("radio", { name: "Manager" })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Marketing" })).not.toBeInTheDocument();
   });
 });

@@ -607,6 +607,83 @@ describe("revokeInvite", () => {
   });
 });
 
+describe("removeMember", () => {
+  it("disables an active member, guarded on the row still being active", async () => {
+    const existing = baseStaffRow({ status: "active", invite_token: null });
+    const table = serviceTable("business_staff");
+    table.__result = { data: existing, error: null };
+
+    const result = await service.removeMember(BUSINESS, OWNER_ACTOR, existing.id);
+
+    expect(result.ok).toBe(true);
+    expect(firstCallArg(table, "update").status).toBe("disabled");
+    // Compare-and-set: both the read and the write are pinned to 'active'.
+    expect(table.eq).toHaveBeenCalledWith("status", "active");
+  });
+
+  it("a manager cannot remove a manager (target-role refusal)", async () => {
+    const existing = baseStaffRow({ status: "active", role: "manager" });
+    serviceTable("business_staff").__result = { data: existing, error: null };
+
+    const result = await service.removeMember(BUSINESS, MANAGER_ACTOR, existing.id);
+
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(serviceTable("business_staff").update).not.toHaveBeenCalled();
+  });
+
+  it("a cashier cannot remove anyone", async () => {
+    const existing = baseStaffRow({ status: "active", role: "staff" });
+    serviceTable("business_staff").__result = { data: existing, error: null };
+
+    const result = await service.removeMember(BUSINESS, STAFF_ACTOR, existing.id);
+
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(serviceTable("business_staff").update).not.toHaveBeenCalled();
+  });
+
+  it("never removes the owner, whoever asks", async () => {
+    const existing = baseStaffRow({ status: "active", role: "owner" });
+    serviceTable("business_staff").__result = { data: existing, error: null };
+
+    const result = await service.removeMember(BUSINESS, OWNER_ACTOR, existing.id);
+
+    expect(result).toMatchObject({ ok: false, code: "OWNER_REQUIRED" });
+    expect(serviceTable("business_staff").update).not.toHaveBeenCalled();
+  });
+
+  it("reports a member who is already gone instead of writing", async () => {
+    serviceTable("business_staff").__result = { data: null, error: null };
+
+    const result = await service.removeMember(BUSINESS, OWNER_ACTOR, "missing");
+
+    expect(result.ok).toBe(false);
+    expect(serviceTable("business_staff").update).not.toHaveBeenCalled();
+  });
+
+  it("writes exactly one audit row, action staff.removed", async () => {
+    const existing = baseStaffRow({ status: "active" });
+    serviceTable("business_staff").__result = { data: existing, error: null };
+
+    await service.removeMember(BUSINESS, OWNER_ACTOR, existing.id);
+
+    expect(serviceTable("audit_logs").insert).toHaveBeenCalledTimes(1);
+    expect(firstCallArg(serviceTable("audit_logs"), "insert").action).toBe("staff.removed");
+  });
+
+  it("puts the member back when the audit write fails", async () => {
+    const existing = baseStaffRow({ status: "active" });
+    serviceTable("business_staff").__result = { data: existing, error: null };
+    serviceTable("audit_logs").insert = vi.fn(() => ({ error: { message: "boom" } }));
+
+    const result = await service.removeMember(BUSINESS, OWNER_ACTOR, existing.id);
+
+    expect(result.ok).toBe(false);
+    const calls = (serviceTable("business_staff").update as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(calls.length).toBe(2);
+    expect((calls[1]?.[0] as Record<string, unknown>).status).toBe("active");
+  });
+});
+
 // ===========================================================================
 // accept: the security-critical refusals
 // ===========================================================================
@@ -1162,5 +1239,85 @@ describe("loadRoster", () => {
     const result = await service.loadRoster(BUSINESS.id);
 
     expect(result.ok).toBe(false);
+  });
+});
+
+// ===========================================================================
+// Status machine (staff/status.ts): every status write is compare-and-set,
+// including the compensating reverts, so a stale snapshot can never clobber a
+// row that moved on in the meantime.
+// ===========================================================================
+
+describe("staff status writes are compare-and-set", () => {
+  function statusFilters(table: Builder): unknown[] {
+    const eq = table.eq as { mock: { calls: unknown[][] } };
+    return eq.mock.calls.filter((c) => c[0] === "status").map((c) => c[1]);
+  }
+
+  it("revoke: a stale invite (lost the CAS) is reported and leaves no audit row", async () => {
+    const table = serviceTable("business_staff");
+    queueResults(table, [
+      { data: baseStaffRow(), error: null }, // read: still invited
+      { data: null, error: null }, // CAS write: accepted meanwhile -> zero rows
+    ]);
+
+    const result = await service.revokeInvite(BUSINESS, OWNER_ACTOR, "staff-row-1");
+
+    expect(result).toEqual({ ok: false, message: "That invite was just accepted or already revoked." });
+    expect(statusFilters(table)).toEqual(["invited", "invited"]);
+    expect(serviceTable("audit_logs").insert).not.toHaveBeenCalled();
+  });
+
+  it("accept: a stale invite (lost the CAS) is INVITE_INVALID and leaves no audit row", async () => {
+    const table = serviceTable("business_staff");
+    queueResults(table, [
+      { data: baseStaffRow(), error: null },
+      { data: null, error: null },
+    ]);
+
+    const result = await service.acceptInvite("tok_live", INVITEE_USER_ID);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("INVITE_INVALID");
+    expect(serviceTable("audit_logs").insert).not.toHaveBeenCalled();
+  });
+
+  it("accept's revert only undoes a row that is still 'active'", async () => {
+    const table = serviceTable("business_staff");
+    table.__result = { data: baseStaffRow(), error: null };
+    serviceTable("audit_logs").insert = vi.fn(() => ({ error: { message: "boom" } }));
+
+    await service.acceptInvite("tok_live", INVITEE_USER_ID);
+
+    // Forward CAS guards on invited; the revert (last update) on active.
+    expect(statusFilters(table)).toEqual(["invited", "active"]);
+  });
+
+  it("revoke's revert only undoes a row that is still 'disabled'", async () => {
+    const table = serviceTable("business_staff");
+    table.__result = { data: baseStaffRow(), error: null };
+    serviceTable("audit_logs").insert = vi.fn(() => ({ error: { message: "boom" } }));
+
+    await service.revokeInvite(BUSINESS, OWNER_ACTOR, "staff-row-1");
+
+    // read, forward CAS (both invited), then the revert guarded on disabled.
+    expect(statusFilters(table)).toEqual(["invited", "invited", "disabled"]);
+  });
+
+  it("a reactivation's revert only undoes a row that is still 'invited'", async () => {
+    const table = serviceTable("business_staff");
+    const disabled = baseStaffRow({ status: "disabled", invite_token: null });
+    queueResults(table, [
+      { data: null, error: { code: "23505", message: "duplicate key" } },
+      { data: disabled, error: null },
+      { data: baseStaffRow({ status: "invited" }), error: null },
+    ]);
+    serviceTable("audit_logs").insert = vi.fn(() => ({ error: { message: "boom" } }));
+
+    await service.inviteStaff(BUSINESS, OWNER_ACTOR, { email: "new@example.com", role: "staff" });
+
+    // Forward CAS on the observed status (disabled), revert on invited.
+    expect(statusFilters(table)).toEqual(["disabled", "invited"]);
   });
 });

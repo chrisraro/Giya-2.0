@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
     const builder: Record<string, unknown> = {
       __result: { data: null, error: null } as { data: unknown; error: unknown },
     };
-    for (const method of ["select", "insert", "update", "delete", "eq", "is", "order", "limit"]) {
+    for (const method of ["select", "insert", "update", "delete", "eq", "in", "is", "order", "limit"]) {
       builder[method] = vi.fn(() => builder);
     }
     builder.single = vi.fn(async () => builder.__result);
@@ -805,5 +805,25 @@ describe("actions: suspended business cannot write", () => {
 
     if (!result.ok) expect(result.message).not.toMatch(/suspended/i);
     expect(table("menu_categories").insert).toHaveBeenCalled();
+  });
+});
+
+// Doc 01 matrix, "Manage categories/products": owner and manager only. The
+// role predicate lives in the membership query itself, so a cashier or a
+// marketing member matches no row and is refused exactly like a stranger.
+describe("menu actions are owner and manager only", () => {
+  it("scopes the membership read to owner and manager", async () => {
+    await actions.createCategory({ name: "Drinks" });
+
+    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager"]);
+  });
+
+  it("writes nothing for a member whose role does not match", async () => {
+    mockNoActiveMembership();
+
+    const result = await actions.createCategory({ name: "Drinks" });
+
+    expect(result.ok).toBe(false);
+    expect(table("menu_categories").insert).not.toHaveBeenCalled();
   });
 });

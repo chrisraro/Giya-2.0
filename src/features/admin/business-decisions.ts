@@ -5,6 +5,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 import type { Database } from "@/lib/supabase/types";
 
+import { assertBusinessTransition } from "@/features/businesses/activation/status";
+import type { BusinessStatus } from "@/features/businesses/activation/types";
+
 import { reasonProblem } from "./presenter";
 
 // ===========================================================================
@@ -82,6 +85,35 @@ function checkReason(reason: string): { ok: true; reason: string } | { ok: false
 }
 
 /**
+ * Compare-and-set a businesses.status change: the `status = from` predicate is
+ * the concurrency guard (the same shape as receipts' claimReceipt), checked
+ * against the lifecycle table in businesses/activation/status.ts. `moved` is
+ * false when no row matched, i.e. the tenant is no longer in `from` (suspended,
+ * already decided, or gone); `error` is a real database failure and is kept
+ * apart so callers can tell a lost race from a broken write.
+ */
+async function moveBusinessStatus(
+  supabase: SupabaseClient<Database>,
+  businessId: string,
+  from: BusinessStatus,
+  to: BusinessStatus,
+  extra: { verified_at?: string } = {},
+): Promise<{ moved: boolean; error: unknown }> {
+  assertBusinessTransition(from, to);
+  const { data, error } = await supabase
+    .from("businesses")
+    .update({ status: to, ...extra })
+    .eq("id", businessId)
+    .eq("status", from)
+    .select("id")
+    .maybeSingle();
+  return { moved: error === null && data !== null, error };
+}
+
+const NOT_AWAITING_REVIEW =
+  "This business is not awaiting review. Someone may have decided it already; refresh the queue.";
+
+/**
  * Approve a merchant and put them in front of consumers.
  *
  * THIS IS THE ONLY WAY A BUSINESS BECOMES VISIBLE ON GIYA. Every consumer read
@@ -114,10 +146,19 @@ export async function activateBusiness(
 
   if (error && error.message?.includes("ACTIVATION_INVALID_STATE") && typeof deps.supabase.from === "function") {
     // Fast-track activation for pending or draft businesses
-    await deps.supabase
-      .from("businesses")
-      .update({ status: "pending_verification" })
-      .eq("id", input.businessId);
+    // Only a draft may be submitted (0033 submit RPC). Guarded on 'draft' so a
+    // suspended or closed tenant is not walked through pending_verification to
+    // active by this path; zero rows means the tenant is not in a state review
+    // can start from, and the RPC's own refusal stands.
+    const submitted = await moveBusinessStatus(
+      deps.supabase,
+      input.businessId,
+      "draft",
+      "pending_verification",
+    );
+    if (submitted.error === null && !submitted.moved) {
+      return fail("INVALID_STATE", NOT_AWAITING_REVIEW);
+    }
 
     const retry = await deps.supabase.rpc("activate_business", {
       p_business_id: input.businessId,
@@ -128,11 +169,17 @@ export async function activateBusiness(
     error = retry.error;
 
     if (error && error.message?.includes("ACTIVATION_INVALID_STATE")) {
-      const directUpdate = await deps.supabase
-        .from("businesses")
-        .update({ status: "active", verified_at: new Date().toISOString() })
-        .eq("id", input.businessId);
-      if (directUpdate.error === null) {
+      const direct = await moveBusinessStatus(
+        deps.supabase,
+        input.businessId,
+        "pending_verification",
+        "active",
+        { verified_at: new Date().toISOString() },
+      );
+      if (direct.error === null && !direct.moved) {
+        return fail("INVALID_STATE", NOT_AWAITING_REVIEW);
+      }
+      if (direct.error === null) {
         error = null;
       }
     }
@@ -159,11 +206,17 @@ export async function activateBusiness(
     error = retry.error;
 
     if (error) {
-      const directUpdate = await deps.supabase
-        .from("businesses")
-        .update({ status: "active", verified_at: new Date().toISOString() })
-        .eq("id", input.businessId);
-      if (directUpdate.error === null) {
+      const direct = await moveBusinessStatus(
+        deps.supabase,
+        input.businessId,
+        "pending_verification",
+        "active",
+        { verified_at: new Date().toISOString() },
+      );
+      if (direct.error === null && !direct.moved) {
+        return fail("INVALID_STATE", NOT_AWAITING_REVIEW);
+      }
+      if (direct.error === null) {
         error = null;
       }
     }
@@ -187,10 +240,7 @@ export async function activateBusiness(
       );
     }
     if (message.includes("ACTIVATION_INVALID_STATE")) {
-      return fail(
-        "INVALID_STATE",
-        "This business is not awaiting review. Someone may have decided it already; refresh the queue.",
-      );
+      return fail("INVALID_STATE", NOT_AWAITING_REVIEW);
     }
     console.error("[admin/business-decisions] activation failed", error);
     return fail("WRITE_FAILED", "The approval did not go through. Nothing was changed.");

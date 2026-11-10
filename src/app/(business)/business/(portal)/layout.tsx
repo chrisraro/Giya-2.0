@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { PortalShell } from "@/components/business/portal-shell";
 import { initialsOf, resolvePortalContext } from "@/features/businesses/server/portal-context";
+import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
+import { CASHIER_ROLES } from "@/features/businesses/staff/roles";
 import { resolveReviewerContext } from "@/features/receipts/review/access";
 import { countPendingReview } from "@/features/receipts/review/queue";
 import { createClient } from "@/lib/supabase/server";
@@ -116,8 +118,14 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   const pendingReviewCount =
     reviewer === null ? null : await countPendingReview(reviewer.businessId);
 
+  // A cashier gets a redeem-only rail (onboarding spec 2026-11-10, section 1).
+  // Navigation only: every screen keeps its own role gate, and the dashboard
+  // sends a cashier on to the scanner itself.
+  const cashier = (await resolveStaffContext(CASHIER_ROLES)) !== null;
+
   return (
     <PortalShell
+      role={cashier ? "staff" : null}
       pendingReviewCount={pendingReviewCount}
       userName={portal.displayName}
       userInitials={initialsOf(portal.displayName)}

@@ -34,6 +34,8 @@ export const STAFF_AUDIT_ACTIONS = {
   invite_revoked: "staff.invite_revoked",
   invite_accepted: "staff.invite_accepted",
   role_changed: "staff.role_changed",
+  /** An ACTIVE member disabled by an owner or manager (`removeMember`). */
+  removed: "staff.removed",
   /** Doc 32 §7.1: "Resend regenerates token." A DIFFERENT row history than
    * `invited` - the row already existed (revoked, or invited-and-expired)
    * and this reactivates it rather than creating a fresh one. See

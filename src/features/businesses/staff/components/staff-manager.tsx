@@ -9,8 +9,13 @@ import { TextField } from "@/components/ui/text-field";
 import { EmptyState } from "@/components/consumer/empty-state";
 import { cn } from "@/lib/utils";
 
-import { changeStaffRoleAction, inviteStaffAction, revokeInviteAction } from "../actions";
-import { canActOnRole, rolesInvitableBy } from "../roles";
+import {
+  changeStaffRoleAction,
+  inviteStaffAction,
+  removeStaffAction,
+  revokeInviteAction,
+} from "../actions";
+import { OFFERED_ROLES, ROLE_LABEL, canActOnRole, rolesInvitableBy } from "../roles";
 import type { BusinessRole } from "../../server/resolve-owner-business";
 import type { StaffRosterItem } from "../types";
 
@@ -19,13 +24,6 @@ import type { StaffRosterItem } from "../types";
 // the one write that needs more than a single field, everything else an
 // inline row control. Locked design (doc 16): no expressive motion, dense
 // rows, teal (primary) leads the one filled button on the screen.
-
-const ROLE_LABEL: Record<BusinessRole, string> = {
-  owner: "Owner",
-  manager: "Manager",
-  marketing: "Marketing",
-  staff: "Staff",
-};
 
 const STATUS_LABEL: Record<string, string> = {
   invited: "Invited",
@@ -80,7 +78,7 @@ export interface StaffManagerProps {
 }
 
 export function StaffManager({ businessName, roster, actorRole }: StaffManagerProps) {
-  const invitableRoles = rolesInvitableBy(actorRole);
+  const invitableRoles = rolesInvitableBy(actorRole).filter((value) => OFFERED_ROLES.includes(value));
   const canChangeRoles = actorRole === "owner";
 
   const [inviting, setInviting] = React.useState(false);
@@ -89,6 +87,9 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [rowError, setRowError] = React.useState<Record<string, string>>({});
+  // Removing someone takes two presses: the first arms this row, the second
+  // confirms. It cuts a person's access, so one stray tap must not do it.
+  const [confirmingRemoval, setConfirmingRemoval] = React.useState<string | null>(null);
 
   function openInvite() {
     setEmail("");
@@ -121,6 +122,15 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
   async function revoke(staffId: string) {
     setRowError((prev) => ({ ...prev, [staffId]: "" }));
     const result = await revokeInviteAction(staffId);
+    if (!result.ok) {
+      setRowError((prev) => ({ ...prev, [staffId]: result.message }));
+    }
+  }
+
+  async function remove(staffId: string) {
+    setConfirmingRemoval(null);
+    setRowError((prev) => ({ ...prev, [staffId]: "" }));
+    const result = await removeStaffAction(staffId);
     if (!result.ok) {
       setRowError((prev) => ({ ...prev, [staffId]: result.message }));
     }
@@ -197,13 +207,43 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
                       onChange={(event) => void changeRole(row.id, event.target.value as BusinessRole)}
                       className="h-9 rounded-md3-xs border border-outline bg-surface px-3 text-body-s text-on-surface outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     >
-                      {(["manager", "marketing", "staff"] as const).map((option) => (
+                      {/* The member's current role is always listed, so a
+                          marketing member still shows their real role even
+                          though it is no longer offered to anyone new. */}
+                      {[...new Set([row.role, ...OFFERED_ROLES])].map((option) => (
                         <option key={option} value={option}>
                           {ROLE_LABEL[option]}
                         </option>
                       ))}
                     </select>
                   </div>
+                ) : null}
+
+                {row.status === "active" && row.role !== "owner" && canActOnRow ? (
+                  confirmingRemoval === row.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-body-s text-on-surface">
+                        Remove {row.invitedEmail ?? "this member"}? They lose access right away.
+                      </span>
+                      <Button type="button" variant="filled" size="sm" onClick={() => void remove(row.id)}>
+                        Confirm remove
+                      </Button>
+                      <Button type="button" variant="text" size="sm" onClick={() => setConfirmingRemoval(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        size="sm"
+                        onClick={() => setConfirmingRemoval(row.id)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  )
                 ) : null}
 
                 {rowError[row.id] ? (

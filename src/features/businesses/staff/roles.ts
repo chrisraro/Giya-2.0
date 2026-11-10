@@ -61,6 +61,36 @@ export function canActOnRole(actorRole: BusinessRole, targetRole: BusinessRole):
 }
 
 /**
+ * What people are shown for each role. The stored `staff` value is called
+ * "Cashier" everywhere a person reads it (onboarding spec 2026-11-10: the
+ * cashier scans to redeem); the database value, the CHECK constraint and every
+ * role gate keep `staff`, so this is a label and not a migration.
+ */
+export const ROLE_LABEL: Record<BusinessRole, string> = {
+  owner: "Owner",
+  manager: "Manager",
+  marketing: "Marketing",
+  staff: "Cashier",
+};
+
+/**
+ * Roles the invite and role-change controls OFFER. `marketing` is left out
+ * until the product needs it (same spec). This narrows the menu only: the
+ * permission maps above are untouched, so an existing marketing member or
+ * invite is still shown, revocable and removable exactly as before.
+ */
+export const OFFERED_ROLES: readonly BusinessRole[] = ["manager", "staff"];
+
+/**
+ * The cashier role on its own, for surfaces that ask "is this caller a
+ * cashier?" (the portal layout and the dashboard). A module-level constant on
+ * purpose: `resolveStaffContext` is wrapped in React `cache`, which keys on
+ * argument IDENTITY, so an inline `["staff"]` at each call site would miss the
+ * cache and repeat the membership query.
+ */
+export const CASHIER_ROLES: readonly BusinessRole[] = ["staff"];
+
+/**
  * Doc 01 matrix, "Change staff roles": owner only, no 🟡 for manager at all.
  * Doc 32 section 7.1's role-change bullet is owner-only for the same reason,
  * and explicitly excludes the owner role itself as a target (see above) - the

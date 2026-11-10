@@ -1,3 +1,5 @@
+import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
+import { CAMPAIGN_ROLES } from "@/features/campaigns/roles";
 import { redirect } from "next/navigation";
 
 import { CampaignsManager } from "@/features/campaigns/components/campaigns-manager";
@@ -17,6 +19,13 @@ export default async function BusinessCampaignsPage() {
   const business = await repo.resolveOwnerBusiness();
   if (!business) {
     redirect("/business/onboarding");
+  }
+
+  // A role outside the matrix row for this screen is sent to the dashboard,
+  // the same way customers, rewards, settings and staff already do it. The
+  // actions refuse independently; this only spares them a screen of errors.
+  if ((await resolveStaffContext(CAMPAIGN_ROLES)) === null) {
+    redirect("/business/dashboard");
   }
 
   const [campaignsResult, baseRule] = await Promise.all([

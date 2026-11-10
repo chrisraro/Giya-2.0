@@ -1102,3 +1102,17 @@ describe("actions: suspended business cannot write", () => {
     },
   );
 });
+
+// Doc 01 matrix, "Create/edit campaigns": owner, manager and marketing. The
+// cashier role (staff) is not on that row, and the predicate is in the
+// membership query, so a cashier matches no row and is refused.
+describe("campaign actions exclude the cashier role", () => {
+  it("scopes the membership read to owner, manager and marketing", async () => {
+    await actions.createPromotionCampaign({
+      name: "Happy Hour",
+      promotion: { offerKind: "percent_off", percentOff: 20 },
+    });
+
+    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager", "marketing"]);
+  });
+});

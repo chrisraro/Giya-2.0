@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { BUSINESS_SUSPENDED_MESSAGE } from "@/features/businesses/server/resolve-owner-business";
+import {
+  BUSINESS_SUSPENDED_MESSAGE,
+  resolveStaffAccess,
+} from "@/features/businesses/server/resolve-owner-business";
 import { guardReadFailure } from "@/lib/actions/read-failure";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,7 +19,7 @@ import {
   productUpdateSchema,
   variantSchema,
 } from "./schemas";
-import * as repo from "./server/repo";
+import { MENU_ROLES } from "./roles";
 import * as service from "./server/service";
 import type { ActionResult, MenuCategoryRow, ProductAddonRow, ProductRow, ProductVariantRow } from "./types";
 
@@ -54,20 +57,23 @@ async function requireOwnerBusiness(): Promise<
     return { ok: false, result: NOT_SIGNED_IN };
   }
 
-  const business = await guardReadFailure("menu", () => repo.resolveOwnerBusiness());
-  if (business !== null && "ok" in business) return { ok: false, result: business };
-  if (!business) {
-    return { ok: false, result: NO_BUSINESS };
+  // Owner and manager only (doc 01 matrix, MENU_ROLES). This used to resolve
+  // any active member, which let a cashier or a marketing member edit the
+  // menu. Doc 30 section 2.8: a suspended business cannot edit its menu, and
+  // the same resolver reports that.
+  const access = await guardReadFailure("menu", () => resolveStaffAccess(MENU_ROLES));
+  if (!access.ok && "message" in access) return { ok: false, result: access };
+  if (!access.ok) {
+    return {
+      ok: false,
+      result:
+        access.reason === "suspended"
+          ? { ok: false, message: BUSINESS_SUSPENDED_MESSAGE }
+          : NO_BUSINESS,
+    };
   }
 
-  // Doc 30 section 2.8: a suspended business cannot edit its menu. Checked on
-  // the role-agnostic resolver's own status read (no second query); that
-  // resolver itself stays non-refusing so the layout can still see "suspended".
-  if (business.status === "suspended") {
-    return { ok: false, result: { ok: false, message: BUSINESS_SUSPENDED_MESSAGE } };
-  }
-
-  return { ok: true, businessId: business.id };
+  return { ok: true, businessId: access.context.businessId };
 }
 
 // ------------------------------------------------------------- categories

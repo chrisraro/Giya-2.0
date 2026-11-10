@@ -25,6 +25,8 @@ vi.mock("next/navigation", () => ({
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   resolvePortalContext: vi.fn(),
+  // Null means the caller is not a cashier, which is every case below.
+  resolveStaffContext: vi.fn(async () => null),
   resolveReviewerContext: vi.fn(),
   countPendingReview: vi.fn(),
 }));
@@ -38,6 +40,10 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/features/businesses/server/portal-context", () => ({
   resolvePortalContext: mocks.resolvePortalContext,
   initialsOf: (name: string | null) => (name === null ? null : name.slice(0, 1)),
+}));
+
+vi.mock("@/features/businesses/server/resolve-owner-business", () => ({
+  resolveStaffContext: mocks.resolveStaffContext,
 }));
 
 vi.mock("@/features/receipts/review/access", () => ({

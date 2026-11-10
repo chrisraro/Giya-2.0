@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 
 import { EmptyState } from "@/components/consumer/empty-state";
+import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
 import { MenuManager } from "@/features/menu/components/menu-manager";
+import { MENU_ROLES } from "@/features/menu/roles";
 import * as repo from "@/features/menu/server/repo";
 import type { ProductAddonRow, ProductVariantRow } from "@/features/menu/types";
 
@@ -17,6 +19,13 @@ export default async function BusinessMenuPage() {
   const business = await repo.resolveOwnerBusiness();
   if (!business) {
     redirect("/business/onboarding");
+  }
+
+  // A role outside the matrix row for this screen is sent to the dashboard,
+  // the same way customers, rewards, settings and staff already do it. The
+  // actions refuse independently; this only spares them a screen of errors.
+  if ((await resolveStaffContext(MENU_ROLES)) === null) {
+    redirect("/business/dashboard");
   }
 
   const [categoriesResult, productsResult] = await Promise.all([
