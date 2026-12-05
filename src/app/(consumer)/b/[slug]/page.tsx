@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -25,17 +26,20 @@ export const revalidate = 60;
 
 type PageParams = { slug: string };
 
+// generateMetadata and the page both need the business; one read per request.
+const getBusiness = cache(getBusinessBySlug);
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<PageParams>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const business = await getBusinessBySlug(slug);
+  const business = await getBusiness(slug);
 
-  if (!business) {
-    return { title: "Business not found | Giya" };
-  }
+  // Here, not only in the page: loading.tsx commits a 200 before the page runs,
+  // but metadata blocks for crawlers, so this is what gives a bot a real 404.
+  if (!business) notFound();
 
   return {
     title: `${business.name} | Giya`,
@@ -50,7 +54,7 @@ export default async function PublicBusinessPage({
   params: Promise<PageParams>;
 }) {
   const { slug } = await params;
-  const business = await getBusinessBySlug(slug);
+  const business = await getBusiness(slug);
 
   if (!business) notFound();
 

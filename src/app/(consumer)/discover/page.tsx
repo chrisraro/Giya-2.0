@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { BusinessCard } from "@/components/consumer/business-card";
 import { EmptyState } from "@/components/consumer/empty-state";
-import { Card } from "@/components/ui/card";
 import {
   listActiveBusinesses,
   listRefBusinessTypes,

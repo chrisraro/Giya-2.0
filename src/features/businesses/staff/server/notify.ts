@@ -58,7 +58,7 @@ const ROLE_LABEL: Record<BusinessRole, string> = {
   owner: "owner",
   manager: "manager",
   marketing: "marketing",
-  staff: "staff",
+  staff: "cashier",
 };
 
 export interface StaffInviteEmailInput {

@@ -109,6 +109,12 @@ Teaches the parser (pipeline detail: `../30-modules/36-receipt-ocr-pipeline.md`)
 - Invite (Server Action): email + role → `business_staff` row (`status='invited'`, `invited_email`, single-use `invite_token`, `invite_expires_at` +7d) → notification kind `staff_invite` (email). Duplicate active/invited member → `409 INVITE_DUPLICATE`. Resend regenerates token. Acceptance flow: `../30-modules/30-platform-core.md` §2.7.
 - Role change (owner): guarded by the one-active-owner invariant (21) — owner role is not assignable here; ownership transfer is an atomic swap [V1] in settings. Change is table-verified server-side (claims may be stale, 12) and audited (`staff.role_changed`).
 - Disable: `status='disabled'` — immediate table-checked lockout, row retained for history. Removing the last owner is impossible by index; UI never offers it (`409 OWNER_REQUIRED` as the service backstop).
+- **Amendment 2026-11-10** (spec `../superpowers/specs/2026-11-10-business-onboarding-design.md`, phase 1):
+  - The `staff` role is labelled **Cashier** wherever a person reads it (`ROLE_LABEL` in `src/features/businesses/staff/roles.ts`). The stored value stays `staff`.
+  - `marketing` is no longer offered when inviting or changing a role (`OFFERED_ROLES`); existing marketing rows keep working.
+  - Removing an ACTIVE member is implemented (`removeMember`, `active -> disabled`, compare-and-set, audited as `staff.removed`). Same target-role rule as invites: owner removes any non-owner, manager removes a cashier only. The roster asks for a second press before removing.
+  - A cashier's portal is the redeem scanner only: the sidebar lists Redeem alone and `/business/dashboard` redirects them to `/business/redeem`. This is navigation; each screen keeps its own role gate.
+  - Campaigns and Menu now enforce the doc 01 matrix at the page and in every action: campaigns are owner, manager and marketing (`CAMPAIGN_ROLES`); menu is owner and manager (`MENU_ROLES`). Both used to accept any active member.
 
 ### 7.2 Activity logs (`/business/activity`) [V1] — owner only (matrix: view audit logs own tenant)
 Tenant-scoped read of `audit_logs` (`audit_biz_idx`; RLS grants owner select where `business_id` matches). Filters: actor, action, entity, date. Same diff renderer as the admin viewer (`../30-modules/31-admin-portal.md` §10). Surfaces staff actions ("Karla activated Campaign X", "Manual adjustment +200 pts by Ramon — reason shown").

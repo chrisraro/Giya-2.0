@@ -17,6 +17,10 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   resolvePortalContext: vi.fn(),
+  resolveStaffContext: vi.fn(async (): Promise<unknown> => null),
+  redirect: vi.fn((to: string) => {
+    throw new Error("NEXT_REDIRECT:" + to);
+  }),
   loadBusinessDashboard: vi.fn(),
   resolveReviewerContext: vi.fn(),
   countPendingReview: vi.fn(),
@@ -33,6 +37,12 @@ vi.mock("@/features/businesses/server/portal-context", () => ({
 vi.mock("@/features/analytics/server/dashboard", () => ({
   loadBusinessDashboard: mocks.loadBusinessDashboard,
 }));
+
+vi.mock("@/features/businesses/server/resolve-owner-business", () => ({
+  resolveStaffContext: mocks.resolveStaffContext,
+}));
+
+vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 
 vi.mock("@/features/receipts/review/access", () => ({
   resolveReviewerContext: mocks.resolveReviewerContext,
@@ -517,5 +527,15 @@ describe("when the activation state could not be read", () => {
     await renderDashboard();
     expect(screen.queryByText("Before customers can find you")).not.toBeInTheDocument();
     expect(screen.queryByText("Set how customers earn points")).not.toBeInTheDocument();
+  });
+});
+
+// Onboarding spec 2026-11-10, section 1: the dashboard is not a cashier screen.
+describe("a cashier is sent to the redeem scanner", () => {
+  it("redirects before reading any dashboard data", async () => {
+    mocks.resolveStaffContext.mockResolvedValueOnce({ role: "staff" });
+
+    await expect(renderDashboard()).rejects.toThrow("NEXT_REDIRECT:/business/redeem");
+    expect(mocks.loadBusinessDashboard).not.toHaveBeenCalled();
   });
 });

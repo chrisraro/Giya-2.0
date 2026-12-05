@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { canActOnLadder, resolveAdminContext } from "@/features/admin/access";
+import { loadCreateOptions } from "@/features/admin/business-create";
 import { listBusinessesAwaitingReview } from "@/features/admin/businesses";
 import { AdminBusinessesScreen } from "@/features/admin/businesses-screen";
 
@@ -20,13 +21,16 @@ export default async function AdminBusinessesPage({ searchParams }: AdminBusines
     rawFilter === "active" ? "active" : rawFilter === "all" ? "all" : "pending";
 
   const items = await listBusinessesAwaitingReview(filter);
+  const canAct = canActOnLadder(admin.role);
+  const createOptions = canAct ? await loadCreateOptions() : null;
 
   return (
     <AdminBusinessesScreen
       items={items ?? []}
       filter={filter}
       now={new Date()}
-      canAct={canActOnLadder(admin.role)}
+      canAct={canAct}
+      createOptions={createOptions}
       unavailable={items === null}
     />
   );

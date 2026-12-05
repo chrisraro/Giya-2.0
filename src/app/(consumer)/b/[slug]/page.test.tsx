@@ -272,3 +272,14 @@ describe("public business page optional reads", () => {
     consoleError.mockRestore();
   });
 });
+
+describe("missing shop", () => {
+  // Screen test 2026-12-05: /b/<unknown> rendered the 404 page with HTTP 200
+  // (loading.tsx starts the stream first). Metadata blocks for crawlers, so
+  // notFound() there gives bots a real 404 instead of an indexable soft 404.
+  it("generateMetadata calls notFound() for an unknown slug", async () => {
+    mocks.getBusinessBySlug.mockResolvedValue(null);
+    const { generateMetadata } = await import("./page");
+    await expect(generateMetadata({ params: Promise.resolve({ slug: "nope" }) })).rejects.toThrow();
+  });
+});

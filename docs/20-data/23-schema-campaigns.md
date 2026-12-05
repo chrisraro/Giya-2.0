@@ -225,6 +225,7 @@ create unique index pt_receipt_earn_once on public.points_transactions (receipt_
 | Ledger immutable | revoked UPDATE/DELETE + raising trigger |
 | Balance never negative | `balance_after >= 0` check + service serializes per (consumer,business) via Redis lock + `select … for update` on `business_customers` |
 | One redemption per claim | `redemptions.claim_id` unique |
+| Suspended consumers cannot claim | BEFORE INSERT trigger `reward_claims_refuse_suspended` raises `ACCOUNT_SUSPENDED` (0084); the RPC is callable directly, so the app check alone is not enough |
 | Reward stock never oversold | service decrements `remaining` with `where remaining > 0` conditional update inside the claim transaction |
 | One active base points rule per business | partial unique index |
 | One loyalty card per consumer per program | unique `(program_id, consumer_id)` |

@@ -26,6 +26,16 @@ describe("Sidebar", () => {
     }
   });
 
+  // Onboarding spec phase 1: a cashier's portal is the redeem scanner and
+  // nothing else, so the rail must not list screens they cannot use.
+  it("shows a cashier only Redeem", () => {
+    render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role="staff" />);
+    expect(screen.getByRole("link", { name: "Redeem" })).toBeInTheDocument();
+    for (const label of ["Dashboard", "Receipts", "Campaigns", "Customers", "Staff", "Settings"]) {
+      expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
+    }
+  });
+
   it("badges the Receipts entry with the pending review count", () => {
     render(<Sidebar mobileOpen={false} onMobileClose={() => {}} pendingReviewCount={4} />);
 

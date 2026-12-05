@@ -162,6 +162,7 @@ function stubScoped(userId: string | null, results: Record<string, Result>) {
       select: vi.fn(() => builder),
       order: vi.fn(() => builder),
       in: vi.fn(() => builder),
+      limit: vi.fn(() => builder),
       eq: vi.fn((column: string, value: unknown) => {
         calls.push({ table, column, value });
         return builder;

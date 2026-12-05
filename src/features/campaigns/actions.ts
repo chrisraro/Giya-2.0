@@ -7,7 +7,9 @@ import { z } from "zod";
 
 import { guardReadFailure } from "@/lib/actions/read-failure";
 import { createClient } from "@/lib/supabase/server";
-import { BUSINESS_ROLES, BUSINESS_SUSPENDED_MESSAGE, resolveStaffAccess } from "@/features/businesses/server/resolve-owner-business";
+import { BUSINESS_SUSPENDED_MESSAGE, resolveStaffAccess } from "@/features/businesses/server/resolve-owner-business";
+
+import { CAMPAIGN_ROLES } from "./roles";
 
 import {
   baseRuleSchema,
@@ -52,9 +54,9 @@ function firstIssueMessage(error: z.ZodError): string {
  * src/features/menu/actions.ts's requireOwnerBusiness.
  *
  * ALSO returns `actor` (the caller's profile id + business_staff.role), via
- * `resolveStaffContext` with the full `BUSINESS_ROLES` list - i.e. still "any
- * active member", identical gating to the old `resolveOwnerBusiness` call
- * this replaces, just with the role read out at the same time. The lifecycle
+ * `resolveStaffAccess(CAMPAIGN_ROLES)` - owner, manager and marketing, per the
+ * doc 01 matrix. This used to be the full `BUSINESS_ROLES` list ("any active
+ * member"), which let a cashier call every campaign action. The lifecycle
  * actions (activate/pause/resume/end/archive) need it to write a real
  * actor_id/actor_role on their `audit_logs` row (task 1.7) instead of a null
  * "system" one; every other action ignores the field.
@@ -78,7 +80,7 @@ async function requireOwnerBusiness(): Promise<
   }
 
   // Doc 30 section 2.8: a suspended business cannot activate campaigns or change earning rules.
-  const access = await guardReadFailure("campaigns", () => resolveStaffAccess(BUSINESS_ROLES));
+  const access = await guardReadFailure("campaigns", () => resolveStaffAccess(CAMPAIGN_ROLES));
   if (!access.ok && "message" in access) return { ok: false, result: access };
   if (!access.ok) {
     return {

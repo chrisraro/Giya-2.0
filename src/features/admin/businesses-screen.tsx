@@ -2,10 +2,11 @@ import Link from "next/link";
 import { EmptyState } from "@/components/consumer/empty-state";
 import { cn } from "@/lib/utils";
 
+import { BusinessCreateForm } from "./business-create-form";
 import { BusinessDecisionPanel } from "./business-decision-panel";
 import { queueAge, slaChipClass } from "./presenter";
 import { PurgeAllBusinessesButton } from "./purge-all-button";
-import type { AdminBusinessReviewItem } from "./types";
+import type { AdminBusinessReviewItem, RefOption } from "./types";
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
@@ -123,6 +124,12 @@ export interface AdminBusinessesScreenProps {
   now: Date;
   canAct: boolean;
   unavailable?: boolean;
+  /**
+   * Business types and cities for the "Add a business" form. Null or absent
+   * hides the form: it is passed only to an admin who may act, and only when
+   * the reference data could be read.
+   */
+  createOptions?: { types: RefOption[]; cities: RefOption[] } | null;
 }
 
 export function AdminBusinessesScreen({
@@ -131,6 +138,7 @@ export function AdminBusinessesScreen({
   now,
   canAct,
   unavailable = false,
+  createOptions = null,
 }: AdminBusinessesScreenProps) {
   return (
     <div className="flex flex-col gap-6">
@@ -143,6 +151,10 @@ export function AdminBusinessesScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {canAct && createOptions ? (
+            <BusinessCreateForm types={createOptions.types} cities={createOptions.cities} />
+          ) : null}
+
           {/* Filter Tabs */}
           <div className="flex items-center gap-1 rounded-full border border-outline-variant bg-surface-container-low p-1">
             <Link

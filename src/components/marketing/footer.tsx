@@ -6,7 +6,7 @@ const COLUMNS = [
     title: "Product",
     links: [
       { href: "/home", label: "Open Giya" },
-      { href: "/business/signup", label: "Merchant Register" },
+      { href: "/business/signup", label: "Apply as a merchant" },
       { href: "/business/login", label: "Merchant Sign In" },
       { href: "/admin/login", label: "Platform Admin" },
     ],

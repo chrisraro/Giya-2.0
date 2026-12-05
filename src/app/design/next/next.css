@@ -1,0 +1,118 @@
+/* ---------------------------------------------------------------------------
+   Giya "next" direction preview. DEVELOPMENT ONLY, scoped to `.giya-next`.
+
+   Nothing here touches the shipping app: every value is an override of an
+   existing `--md-sys-color-*` role INSIDE the scope, so the same Tailwind
+   utilities (`bg-surface`, `text-on-primary`, ...) render the new world here
+   and the current one everywhere else. That is also the rollout path: once the
+   direction is approved these values move into the token generator and the
+   scope class disappears. Token NAMES do not change, so no screen has to be
+   rewritten to adopt them.
+
+   Colour moves from MD3's tonal-tinted surfaces to a neutral grouped ground
+   with opaque content cards, and coral carries the brand alone. Teal and mango
+   keep their existing roles (business portal; reward language).
+--------------------------------------------------------------------------- */
+
+.giya-next {
+  --md-sys-color-surface: oklch(0.965 0.004 264);
+  --md-sys-color-surface-container-lowest: oklch(1 0 0);
+  --md-sys-color-surface-container-low: oklch(0.985 0.002 264);
+  --md-sys-color-surface-container: oklch(0.945 0.005 264);
+  --md-sys-color-surface-container-high: oklch(0.925 0.006 264);
+  --md-sys-color-surface-container-highest: oklch(0.9 0.007 264);
+  --md-sys-color-on-surface: oklch(0.21 0.012 264);
+  --md-sys-color-on-surface-variant: oklch(0.47 0.012 264);
+  --md-sys-color-outline: oklch(0.6 0.01 264);
+  --md-sys-color-outline-variant: oklch(0.89 0.005 264);
+  --md-sys-color-inverse-surface: oklch(0.24 0.012 264);
+  --md-sys-color-inverse-on-surface: oklch(0.97 0.003 264);
+
+  /* As light as coral can go while white body text on it still clears 4.5:1. */
+  --md-sys-color-primary: oklch(0.585 0.195 34);
+  --md-sys-color-on-primary: oklch(1 0 0);
+  --md-sys-color-primary-container: oklch(0.94 0.04 35);
+  --md-sys-color-on-primary-container: oklch(0.32 0.11 32);
+
+  --md-sys-color-secondary: oklch(0.46 0.08 200);
+  --md-sys-color-on-secondary: oklch(1 0 0);
+
+  --md-sys-color-tertiary-container: oklch(0.93 0.08 85);
+  --md-sys-color-on-tertiary-container: oklch(0.33 0.07 70);
+
+  /* Glass is a material for chrome that floats over scrolling content (tab
+     bar, top bar, sheets). Content itself stays opaque. */
+  --giya-glass-fill: oklch(1 0 0 / 0.64);
+  --giya-glass-edge: oklch(1 0 0 / 0.75);
+  --giya-glass-shadow: 0 10px 30px -6px oklch(0.21 0.012 264 / 0.18);
+  --giya-pass-shadow: 0 -8px 18px -12px oklch(0.21 0.012 264 / 0.55);
+  --giya-scan-shadow: 0 8px 18px -6px oklch(0.57 0.2 32 / 0.55);
+
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+.dark .giya-next {
+  --md-sys-color-surface: oklch(0.155 0.006 264);
+  --md-sys-color-surface-container-lowest: oklch(0.21 0.008 264);
+  --md-sys-color-surface-container-low: oklch(0.19 0.007 264);
+  --md-sys-color-surface-container: oklch(0.24 0.008 264);
+  --md-sys-color-surface-container-high: oklch(0.28 0.009 264);
+  --md-sys-color-surface-container-highest: oklch(0.32 0.01 264);
+  --md-sys-color-on-surface: oklch(0.96 0.003 264);
+  --md-sys-color-on-surface-variant: oklch(0.74 0.01 264);
+  --md-sys-color-outline: oklch(0.55 0.01 264);
+  --md-sys-color-outline-variant: oklch(0.31 0.008 264);
+  --md-sys-color-inverse-surface: oklch(0.93 0.004 264);
+  --md-sys-color-inverse-on-surface: oklch(0.21 0.012 264);
+
+  --md-sys-color-primary: oklch(0.7 0.18 34);
+  --md-sys-color-on-primary: oklch(0.2 0.06 30);
+  --md-sys-color-primary-container: oklch(0.33 0.09 32);
+  --md-sys-color-on-primary-container: oklch(0.92 0.05 35);
+
+  --md-sys-color-secondary: oklch(0.72 0.09 200);
+  --md-sys-color-on-secondary: oklch(0.2 0.04 200);
+
+  --md-sys-color-tertiary-container: oklch(0.4 0.08 75);
+  --md-sys-color-on-tertiary-container: oklch(0.94 0.07 85);
+
+  --giya-glass-fill: oklch(0.24 0.008 264 / 0.62);
+  --giya-glass-edge: oklch(1 0 0 / 0.14);
+  --giya-glass-shadow: 0 10px 30px -6px oklch(0 0 0 / 0.6);
+  --giya-pass-shadow: 0 -8px 18px -12px oklch(0 0 0 / 0.9);
+  --giya-scan-shadow: 0 8px 18px -6px oklch(0.7 0.18 34 / 0.4);
+}
+
+/* One elevation statement per element: the specular top edge is part of the
+   material, the drop shadow is the lift. No border on top of it. */
+.giya-glass {
+  background: var(--giya-glass-fill);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 var(--giya-glass-edge),
+    var(--giya-glass-shadow);
+}
+
+/* A bar pinned to an edge is not lifted, so it gets a hairline, not a shadow. */
+.giya-glass-bar {
+  box-shadow: inset 0 -1px 0 var(--md-sys-color-outline-variant);
+}
+
+.giya-pass {
+  box-shadow: var(--giya-pass-shadow);
+}
+
+.giya-scan {
+  box-shadow: var(--giya-scan-shadow);
+}
+
+.giya-next ::selection {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.giya-scroll {
+  scrollbar-width: none;
+}

@@ -45,3 +45,4 @@ next-env.d.ts
 
 # Agent worktrees (created by the SDD loop; live git checkouts, never content)
 .claude/worktrees/
+.claude/settings.local.json

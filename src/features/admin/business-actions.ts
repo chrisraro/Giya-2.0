@@ -8,6 +8,7 @@ import { z } from "zod";
 import { canActOnLadder, resolveAdminContext, type AdminContext } from "./access";
 import { activateBusiness, purgeAllBusinesses, purgeBusiness, rejectBusinessVerification } from "./business-decisions";
 import type { BusinessDecisionErrorCode } from "./business-decisions";
+import { createBusinessWithOwner } from "./business-create";
 import { MAX_REASON_LENGTH } from "./presenter";
 
 // ===========================================================================
@@ -32,7 +33,10 @@ const OVERVIEW_PATH = "/admin";
 export type BusinessActionErrorCode =
   | BusinessDecisionErrorCode
   | "NOT_ALLOWED"
-  | "INVALID_INPUT";
+  | "INVALID_INPUT"
+  | "UNAVAILABLE"
+  | "WRITE_FAILED"
+  | "INVITE_FAILED";
 
 export type BusinessActionResult =
   | { ok: true; message: string }
@@ -168,5 +172,47 @@ export async function purgeAllBusinessesAction(input: unknown): Promise<Business
   return {
     ok: true,
     message: "All businesses and platform transaction data have been permanently cleared.",
+  };
+}
+
+const createSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  businessTypeId: z.string().uuid(),
+  cityId: z.string().uuid().nullable(),
+  ownerEmail: z.string().trim().toLowerCase().email().max(255),
+});
+
+/**
+ * Route A of business signup (onboarding spec 2026-11-10, section 3): an admin
+ * creates a business and its owner is invited by email. Same decider rule as
+ * the go-live decisions (admin or super_admin; support is read-only).
+ *
+ * The business is created as a draft. It is NOT live: the owner still has to
+ * accept the invite and set it up, and an admin still has to approve it.
+ */
+export async function createBusinessAction(input: unknown): Promise<BusinessActionResult> {
+  const admin = await resolveDecider();
+  if (admin === null) return fail("NOT_ALLOWED", "You do not have permission to take this action.");
+
+  const parsed = createSchema.safeParse(input);
+  if (!parsed.success) {
+    return fail("INVALID_INPUT", "Check the business name, type and owner email, then try again.");
+  }
+
+  const outcome = await createBusinessWithOwner({
+    ...parsed.data,
+    actorId: admin.userId,
+    actorRole: admin.role,
+  });
+
+  if (!outcome.ok) return fail(outcome.code, outcome.message);
+
+  revalidateQueue();
+  return {
+    ok: true,
+    message:
+      "Created. An invite is on its way to " +
+      parsed.data.ownerEmail +
+      ". The business stays hidden from customers until you approve it.",
   };
 }
