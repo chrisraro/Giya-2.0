@@ -123,6 +123,16 @@ export interface StaffActor {
   role: BusinessRole;
 }
 
+/**
+ * Who an invite is written and audited as. A tenant actor (`StaffActor`) fits
+ * it, and so does a platform admin issuing the founding-owner invite, whose
+ * role is an admin role and not a `BusinessRole`.
+ */
+export interface InviteActor {
+  userId: string;
+  role: string;
+}
+
 export interface ResolvedInvitee {
   ok: true;
   userId: string;
@@ -322,6 +332,38 @@ export async function inviteStaff(
     };
   }
 
+  return writeInvite(business, actor, input, deps);
+}
+
+/**
+ * Invites the FOUNDING OWNER of a business an admin has just created
+ * (onboarding spec 2026-11-10, section 3, route A).
+ *
+ * This is the only path that writes an `owner` row by invite. `inviteStaff`
+ * refuses the owner role for every tenant actor and still does; this function
+ * skips that gate on purpose and so has NO role check of its own. Its one
+ * caller, `admin/business-create.ts`, runs behind the admin action's
+ * `resolveDecider` and only ever passes a business it created a moment ago,
+ * which therefore has no owner. Do not call it for an existing business: the
+ * one-active-owner index (0002) would refuse the accept, and ownership
+ * transfer is a different flow.
+ */
+export async function inviteOwner(
+  business: Business,
+  admin: InviteActor,
+  email: string,
+  deps: StaffServiceDeps = defaultDeps(),
+): Promise<ActionResult<StaffRosterItem>> {
+  return writeInvite(business, admin, { email, role: "owner" }, deps);
+}
+
+/** Everything an invite does once the caller has been allowed to issue it. */
+async function writeInvite(
+  business: Business,
+  actor: InviteActor,
+  input: InviteInput,
+  deps: StaffServiceDeps,
+): Promise<ActionResult<StaffRosterItem>> {
   const supabase = createServiceRoleClient();
   if (supabase === null) {
     console.error("[businesses/staff] no service-role key: invite could not be written");
@@ -409,7 +451,7 @@ export async function inviteStaff(
 async function reinviteExisting(
   supabase: SupabaseClient<Database>,
   business: Business,
-  actor: StaffActor,
+  actor: InviteActor,
   input: InviteInput,
   deps: StaffServiceDeps,
   resolved: ResolvedInvitee,
@@ -499,7 +541,7 @@ async function reinviteExisting(
 interface CommitInviteArgs {
   supabase: SupabaseClient<Database>;
   business: Business;
-  actor: StaffActor;
+  actor: InviteActor;
   input: InviteInput;
   deps: StaffServiceDeps;
   resolved: ResolvedInvitee;

@@ -326,3 +326,9 @@ export interface AdminBusinessReviewItem {
   /** Whether the merchant has put anything on their menu. Context, not a gate. */
   hasMenu: boolean;
 }
+
+/** One reference-data choice (a business type or a city) for an admin form. */
+export interface RefOption {
+  id: string;
+  name: string;
+}

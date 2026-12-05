@@ -104,6 +104,14 @@ A flag, not a status: `businesses.is_sandbox boolean not null default false`.
 - The portal adopts the new design system after the consumer app, in its productive
   profile: no glass on content, denser lists, same tokens.
 
+## Progress
+
+- Phase 1 built 2026-11-10 (branch `feat/onboarding-phase-1`), including the campaigns and menu role gates.
+- Phase 2 built 2026-11-10 (branch `feat/onboarding-phase-2`). As built, route A needs no migration: the admin
+  action inserts a `draft` business with the service role and then calls `inviteOwner`; if the invite fails the
+  business is deleted. The owner lands in the portal on accepting (the portal does not gate on approval), so
+  there is no separate pre-filled wizard, and the admin approves from the existing queue, which lists drafts.
+
 ## Phases (each is its own branch, TDD, CI green)
 
 1. Cashier label, cashier-only portal home, remove active member. No migration.

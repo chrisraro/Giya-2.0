@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   rejectBusinessVerification: vi.fn(),
   purgeBusiness: vi.fn(),
   purgeAllBusinesses: vi.fn(),
+  createBusinessWithOwner: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -28,8 +29,13 @@ vi.mock("./business-decisions", () => ({
   purgeAllBusinesses: mocks.purgeAllBusinesses,
 }));
 
+vi.mock("./business-create", () => ({
+  createBusinessWithOwner: mocks.createBusinessWithOwner,
+}));
+
 import {
   approveBusinessAction,
+  createBusinessAction,
   deleteBusinessAction,
   purgeAllBusinessesAction,
   sendBusinessBackAction,
@@ -97,4 +103,54 @@ describe("go-live decisions follow the consequence ladder", () => {
 it("refuses everything without an admin session", async () => {
   mocks.resolveAdminContext.mockResolvedValue(null);
   await expect(deleteBusinessAction(decision)).resolves.toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+});
+
+// Onboarding spec 2026-11-10, section 3, route A.
+describe("createBusinessAction", () => {
+  const form = {
+    name: "Kape Isarog",
+    businessTypeId: "22222222-2222-4222-8222-222222222222",
+    cityId: null,
+    ownerEmail: "  Owner@Example.com ",
+  };
+
+  it("refuses support, which is read-only everywhere", async () => {
+    signInAs("support");
+    const result = await createBusinessAction(form);
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(mocks.createBusinessWithOwner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a form that is not a valid business and email", async () => {
+    signInAs("admin");
+    const result = await createBusinessAction({ ...form, ownerEmail: "not-an-email" });
+    expect(result).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    expect(mocks.createBusinessWithOwner).not.toHaveBeenCalled();
+  });
+
+  it("creates as the signed-in admin, never as an actor the client names", async () => {
+    signInAs("admin");
+    mocks.createBusinessWithOwner.mockResolvedValue({ ok: true, businessId: "biz-9" });
+
+    const result = await createBusinessAction({ ...form, actorId: "someone-else", actorRole: "super_admin" });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.createBusinessWithOwner).toHaveBeenCalledWith({
+      name: "Kape Isarog",
+      businessTypeId: form.businessTypeId,
+      cityId: null,
+      ownerEmail: "owner@example.com",
+      actorId: "admin-1",
+      actorRole: "admin",
+    });
+  });
+
+  it("passes a failure through with its code", async () => {
+    signInAs("super_admin");
+    mocks.createBusinessWithOwner.mockResolvedValue({ ok: false, code: "INVITE_FAILED", message: "No invite." });
+
+    const result = await createBusinessAction(form);
+
+    expect(result).toMatchObject({ ok: false, code: "INVITE_FAILED", message: "No invite." });
+  });
 });

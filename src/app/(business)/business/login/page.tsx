@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import type HCaptcha from "@hcaptcha/react-hcaptcha";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
+import { Captcha, CAPTCHA_ENABLED } from "@/components/auth/captcha";
 import { SocialButtons } from "@/components/auth/social-buttons";
 import { PasswordField } from "@/components/auth/password-field";
 import { TextField } from "@/components/ui/text-field";
@@ -22,6 +24,12 @@ export default function BusinessLoginPage() {
   const [formError, setFormError] = React.useState("");
   const [socialError, setSocialError] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
+  // Supabase Auth refuses a password sign-in with no captcha token when
+  // captcha protection is on, so this page carries the same widget the
+  // consumer login does. With no site key configured the widget renders
+  // nothing and CAPTCHA_ENABLED is false, so local setups without one still work.
+  const [captchaToken, setCaptchaToken] = React.useState("");
+  const captchaRef = React.useRef<HCaptcha>(null);
 
   function getBaseUrl(): string {
     if (typeof window !== "undefined") {
@@ -53,15 +61,25 @@ export default function BusinessLoginPage() {
 
     if (hasError) return;
 
+    if (CAPTCHA_ENABLED && !captchaToken) {
+      setFormError("Please complete the captcha.");
+      return;
+    }
+
     setFormError("");
     setSubmitting(true);
 
     try {
       const supabase = createClient();
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { error } = await supabase.auth.signInWithPassword({
         email,
         password,
+        ...(captchaToken && { options: { captchaToken } }),
       });
+      // Each hCaptcha token is single-use: reset after every submit so a retry
+      // gets a fresh one.
+      captchaRef.current?.resetCaptcha();
+      setCaptchaToken("");
 
       if (error) {
         setFormError(error.message);
@@ -170,6 +188,16 @@ export default function BusinessLoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             errorText={passwordError}
             required
+          />
+
+          <Captcha
+            ref={captchaRef}
+            onVerify={setCaptchaToken}
+            onExpire={() => setCaptchaToken("")}
+            onError={() => {
+              setFormError("The captcha did not load. Refresh the page and try again.");
+              setCaptchaToken("");
+            }}
           />
 
           <Button type="submit" variant="filled" size="touch" className="mt-2" disabled={submitting}>

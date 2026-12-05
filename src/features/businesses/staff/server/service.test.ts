@@ -607,6 +607,51 @@ describe("revokeInvite", () => {
   });
 });
 
+// Onboarding spec 2026-11-10, section 3, route A: the one way an OWNER row is
+// ever created by invite. inviteStaff still refuses the owner role for every
+// tenant actor; this is the admin-only door next to it.
+describe("inviteOwner", () => {
+  const ADMIN = { userId: "admin-1", role: "admin" };
+
+  it("writes an invited owner row for the business", async () => {
+    const table = serviceTable("business_staff");
+    table.__result = { data: baseStaffRow({ role: "owner" }), error: null };
+
+    const result = await service.inviteOwner(BUSINESS, ADMIN, "owner@example.com");
+
+    expect(result.ok).toBe(true);
+    expect(firstCallArg(table, "insert")).toMatchObject({
+      business_id: BUSINESS.id,
+      role: "owner",
+      status: "invited",
+      invited_email: "owner@example.com",
+      created_by: "admin-1",
+    });
+  });
+
+  it("audits the invite under the admin role, not a tenant role", async () => {
+    serviceTable("business_staff").__result = { data: baseStaffRow({ role: "owner" }), error: null };
+
+    await service.inviteOwner(BUSINESS, ADMIN, "owner@example.com");
+
+    expect(firstCallArg(serviceTable("audit_logs"), "insert")).toMatchObject({
+      action: "staff.invited",
+      actor_id: "admin-1",
+      actor_role: "admin",
+    });
+  });
+
+  it("leaves inviteStaff refusing the owner role for a tenant owner", async () => {
+    const result = await service.inviteStaff(BUSINESS, OWNER_ACTOR, {
+      email: "second@example.com",
+      role: "owner",
+    });
+
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(serviceTable("business_staff").insert).not.toHaveBeenCalled();
+  });
+});
+
 describe("removeMember", () => {
   it("disables an active member, guarded on the row still being active", async () => {
     const existing = baseStaffRow({ status: "active", invite_token: null });

@@ -45,6 +45,10 @@ vi.mock("@/lib/supabase/client", () => ({
   }),
 }));
 
+// The page now renders the captcha widget, whose module reads @/lib/env; with
+// no site key the widget renders nothing, which is what these tests want.
+vi.mock("@/components/auth/captcha", () => ({ CAPTCHA_ENABLED: false, Captcha: () => null }));
+
 const BusinessLoginPage = (await import("./page")).default;
 
 beforeEach(() => {
