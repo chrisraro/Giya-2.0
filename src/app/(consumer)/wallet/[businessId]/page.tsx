@@ -1,9 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/consumer/empty-state";
-import { listMyLedger, getMyBalanceForBusiness } from "@/features/rewards/server/repo";
+import { listMyLedger } from "@/features/rewards/server/repo";
 import { listActiveBusinesses } from "@/features/businesses/server/public-repo";
 
 export const dynamic = "force-dynamic";

@@ -389,7 +389,10 @@ export async function listMyLedger(businessId?: string): Promise<LedgerEntryDTO[
     // pt_staff_select would otherwise fold the whole tenant's ledger into an
     // owner's personal wallet history.
     .eq("consumer_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    // ponytail: newest 100 only (callers read row 0's balance_after and render
+    // a history list). Add cursor "load more" when someone needs older rows.
+    .limit(100);
 
   if (businessId) {
     query = query.eq("business_id", businessId);
