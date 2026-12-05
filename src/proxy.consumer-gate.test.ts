@@ -53,7 +53,9 @@ beforeEach(() => {
 });
 
 describe("isAuthenticatedConsumerRoute - the consumer account routes", () => {
-  it.each(["/home", "/profile", "/notifications"])("gates %s", (pathname) => {
+  // /cards and /favorites: found by screen test 2026-12-05, a signed-out visit
+  // rendered "No stamp cards yet", which reads as an empty account.
+  it.each(["/home", "/profile", "/notifications", "/cards", "/cards/abc", "/favorites"])("gates %s", (pathname) => {
     expect(isAuthenticatedConsumerRoute(pathname)).toBe(true);
   });
 

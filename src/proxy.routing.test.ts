@@ -99,3 +99,23 @@ describe("/b/[slug] stays public", () => {
     }
   });
 });
+
+describe("business auth pages stay public", () => {
+  // Regression: the /business/* portal gate also caught these two, so the
+  // marketing nav's "Merchant Portal" and "Apply as a merchant" links bounced
+  // a signed-out visitor to the CONSUMER /login and nobody could create a
+  // merchant account.
+  for (const pathname of ["/business/login", "/business/signup"]) {
+    it(`does not gate ${pathname}`, async () => {
+      session(null);
+      const response = await proxy(request(pathname));
+      expect(response.headers.get("location")).toBeNull();
+    });
+  }
+
+  it("still gates the portal itself", async () => {
+    session(null);
+    const response = await proxy(request("/business/dashboard"));
+    expect(new URL(response.headers.get("location") as string).pathname).toBe("/login");
+  });
+});

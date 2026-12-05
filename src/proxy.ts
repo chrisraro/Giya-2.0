@@ -64,7 +64,7 @@ function isAdminRoute(pathname: string): boolean {
  * Consumer routes that are meaningless without a session and must bounce to
  * /login rather than render an empty or broken screen.
  *
- * WHY THESE SEVEN, AND WHY NOT THE OTHERS:
+ * WHY THESE, AND WHY NOT THE OTHERS:
  *
  *   * `/home`     - the worst of the set. It rendered a greeting by name over a
  *                   points total and a balance strip, so an anonymous visitor
@@ -111,6 +111,10 @@ const AUTHENTICATED_CONSUMER_ROUTES = [
   "/scan",
   "/receipts",
   "/notifications",
+  // Same reason as /wallet: signed out, these rendered "No stamp cards yet" /
+  // an empty favourites list, which reads as an empty account.
+  "/cards",
+  "/favorites",
 ] as const;
 
 export function isAuthenticatedConsumerRoute(pathname: string): boolean {
@@ -152,7 +156,11 @@ export async function proxy(request: NextRequest) {
   // server-side in the portal layout via a business_staff table query,
   // since claims are hints and tables are truth (doc 12).
   const isBusinessPortalRoute =
-    pathname.startsWith("/business/") && !isBusinessOnboardingRoute(pathname);
+    pathname.startsWith("/business/") &&
+    !isBusinessOnboardingRoute(pathname) &&
+    // The merchant sign-in and sign-up pages are how a session is obtained.
+    pathname !== "/business/login" &&
+    pathname !== "/business/signup";
 
   const isAdmin = isAdminRoute(pathname);
 
