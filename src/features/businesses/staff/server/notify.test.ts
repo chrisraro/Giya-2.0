@@ -43,6 +43,7 @@ describe("sendStaffInviteEmail", () => {
     // Mutant: sending to some other field (e.g. a business email) instead of
     // `input.to` would still "send an email" and pass a truthiness check.
     await sendStaffInviteEmail({
+      staffId: "staff-row-1",
       to: "invitee@example.com",
       businessName: "Kape Diaria",
       role: "manager",
@@ -60,6 +61,7 @@ describe("sendStaffInviteEmail", () => {
     // still call sendEmail with SOME html/text but the link inside would be
     // wrong or dead in a mail client.
     await sendStaffInviteEmail({
+      staffId: "staff-row-1",
       to: "invitee@example.com",
       businessName: "Kape Diaria",
       role: "staff",
@@ -74,6 +76,7 @@ describe("sendStaffInviteEmail", () => {
 
   it("names the inviting business and the role in the message", async () => {
     await sendStaffInviteEmail({
+      staffId: "staff-row-1",
       to: "invitee@example.com",
       businessName: "Kape Diaria",
       role: "marketing",
@@ -92,6 +95,7 @@ describe("sendStaffInviteEmail", () => {
     // URL) would leave half the recipients with no way to act on the email at
     // all - a courtesy line with no link behind it.
     await sendStaffInviteEmail({
+      staffId: "staff-row-1",
       to: "invitee@example.com",
       businessName: "Kape Diaria",
       role: "staff",
@@ -104,6 +108,7 @@ describe("sendStaffInviteEmail", () => {
 
     mocks.sendEmail.mockClear();
     await sendStaffInviteEmail({
+      staffId: "staff-row-1",
       to: "invitee@example.com",
       businessName: "Kape Diaria",
       role: "staff",
@@ -115,23 +120,65 @@ describe("sendStaffInviteEmail", () => {
     expect(existingAccountCall.text).not.toContain("auth/confirm");
   });
 
-  it("never throws when the send fails - it is a best-effort courtesy, not the source of truth", async () => {
-    // Mutant: letting a rejection propagate would take down the invite action
-    // that awaits this, even though the business_staff row already committed.
-    mocks.sendEmail.mockResolvedValue({ ok: false, retryable: false, reason: "resend 422" });
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-
+  it("reports a delivered send as sent", async () => {
     await expect(
       sendStaffInviteEmail({
+        staffId: "staff-row-1",
         to: "invitee@example.com",
         businessName: "Kape Diaria",
         role: "staff",
         token: "tok_abc123",
         newAccountSetupLink: null,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ sent: true });
+  });
+
+  it("never throws when the send fails, and SAYS so - the invite row is the source of truth, but the caller must not claim an email went out", async () => {
+    // Mutant: letting a rejection propagate would take down the invite action
+    // that awaits this, even though the business_staff row already committed.
+    // Mutant: returning nothing (the old `void`) let the caller report "an
+    // invite is on its way" for an email that was never accepted.
+    mocks.sendEmail.mockResolvedValue({ ok: false, retryable: false, reason: "resend 422" });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      sendStaffInviteEmail({
+        staffId: "staff-row-1",
+        to: "invitee@example.com",
+        businessName: "Kape Diaria",
+        role: "staff",
+        token: "tok_abc123",
+        newAccountSetupLink: null,
+      }),
+    ).resolves.toEqual({ sent: false, reason: "resend 422" });
 
     expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("logs a failed send by invite id, never by the recipient's address", async () => {
+    // An email address is personal data and logs outlive the invite. The row
+    // id finds the same invite without writing the address down again. The
+    // provider's reason is the sneaky path: Resend echoes a rejected address.
+    mocks.sendEmail.mockResolvedValue({
+      ok: false,
+      retryable: false,
+      reason: "resend 422: Invalid `to` field: invitee@example.com",
+    });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await sendStaffInviteEmail({
+      staffId: "staff-row-1",
+      to: "invitee@example.com",
+      businessName: "Kape Diaria",
+      role: "staff",
+      token: "tok_abc123",
+      newAccountSetupLink: null,
+    });
+
+    const logged = spy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+    expect(logged).toContain("staff-row-1");
+    expect(logged).not.toContain("invitee@example.com");
     spy.mockRestore();
   });
 });

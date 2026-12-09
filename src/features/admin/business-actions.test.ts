@@ -130,7 +130,7 @@ describe("createBusinessAction", () => {
 
   it("creates as the signed-in admin, never as an actor the client names", async () => {
     signInAs("admin");
-    mocks.createBusinessWithOwner.mockResolvedValue({ ok: true, businessId: "biz-9" });
+    mocks.createBusinessWithOwner.mockResolvedValue({ ok: true, businessId: "biz-9", inviteEmailSent: true });
 
     const result = await createBusinessAction({ ...form, actorId: "someone-else", actorRole: "super_admin" });
 
@@ -152,5 +152,42 @@ describe("createBusinessAction", () => {
     const result = await createBusinessAction(form);
 
     expect(result).toMatchObject({ ok: false, code: "INVITE_FAILED", message: "No invite." });
+  });
+
+  it("says an invite is on its way only when the email was actually sent", async () => {
+    signInAs("admin");
+    mocks.createBusinessWithOwner.mockResolvedValue({ ok: true, businessId: "biz-9", inviteEmailSent: true });
+
+    const result = await createBusinessAction(form);
+
+    expect(result).toMatchObject({ ok: true });
+    expect(result.message).toMatch(/invite is on its way to owner@example\.com/i);
+  });
+
+  it("says the invite email could not be sent, and does not claim one is on its way", async () => {
+    // Mutant: one success message for both cases told the admin the owner had
+    // been emailed when the send had failed.
+    signInAs("admin");
+    mocks.createBusinessWithOwner.mockResolvedValue({ ok: true, businessId: "biz-9", inviteEmailSent: false });
+
+    const result = await createBusinessAction(form);
+
+    // Still a success: the business and its owner invite both exist.
+    expect(result.ok).toBe(true);
+    expect(result.message).toMatch(/invite created, but the email could not be sent/i);
+    expect(result.message).not.toMatch(/on its way/i);
+  });
+
+  it("passes the double-submit refusal through and revalidates nothing", async () => {
+    signInAs("admin");
+    mocks.createBusinessWithOwner.mockResolvedValue({
+      ok: false,
+      code: "DUPLICATE",
+      message: "You created a business with this name a moment ago.",
+    });
+
+    const result = await createBusinessAction(form);
+
+    expect(result).toMatchObject({ ok: false, code: "DUPLICATE" });
   });
 });

@@ -36,7 +36,9 @@ export type BusinessActionErrorCode =
   | "INVALID_INPUT"
   | "UNAVAILABLE"
   | "WRITE_FAILED"
-  | "INVITE_FAILED";
+  | "INVITE_FAILED"
+  // createBusinessAction only: the same admin created this name moments ago.
+  | "DUPLICATE";
 
 export type BusinessActionResult =
   | { ok: true; message: string }
@@ -208,6 +210,23 @@ export async function createBusinessAction(input: unknown): Promise<BusinessActi
   if (!outcome.ok) return fail(outcome.code, outcome.message);
 
   revalidateQueue();
+
+  // The business and its owner invite exist either way; only the email is in
+  // doubt. Saying "on its way" for a send the provider refused left the admin
+  // waiting on an owner who had been told nothing. There is no resend control
+  // in the admin console yet, and creating the business again would make a
+  // second one, so the message says what is true and what not to do.
+  if (!outcome.inviteEmailSent) {
+    return {
+      ok: true,
+      message:
+        "Invite created, but the email could not be sent to " +
+        parsed.data.ownerEmail +
+        ". The business was created and stays hidden from customers until you approve it. " +
+        "Do not create it again: the owner has not been told yet, so check the email setup and get the invite re-sent.",
+    };
+  }
+
   return {
     ok: true,
     message:

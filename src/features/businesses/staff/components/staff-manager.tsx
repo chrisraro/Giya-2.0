@@ -31,6 +31,14 @@ const STATUS_LABEL: Record<string, string> = {
   disabled: "Removed",
 };
 
+// Shown when an invite was saved but its email was not accepted for delivery.
+// The roster has no "copy link" or "Resend" control yet (doc 32 section 7.1's
+// Resend is not built), so the copy names the one path that does work today:
+// revoking a pending invite and inviting the same address again issues a
+// fresh token and sends a fresh email (service.ts's reinviteExisting).
+const EMAIL_NOT_SENT_NOTICE =
+  "Invite created, but the email could not be sent. To resend it, revoke the invite and invite them again.";
+
 function RoleBadge({ role }: { role: BusinessRole }) {
   return (
     <span className="inline-flex h-6 items-center rounded-full bg-secondary-container px-3 text-label-m text-on-secondary-container">
@@ -86,12 +94,16 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
   const [role, setRole] = React.useState<BusinessRole | null>(invitableRoles[0] ?? null);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Outside the dialog on purpose: it is about an invite that succeeded, and
+  // the dialog has closed by the time there is anything to say.
+  const [notice, setNotice] = React.useState<string | null>(null);
   const [rowError, setRowError] = React.useState<Record<string, string>>({});
   // Removing someone takes two presses: the first arms this row, the second
   // confirms. It cuts a person's access, so one stray tap must not do it.
   const [confirmingRemoval, setConfirmingRemoval] = React.useState<string | null>(null);
 
   function openInvite() {
+    setNotice(null);
     setEmail("");
     setRole(invitableRoles[0] ?? null);
     setError(null);
@@ -116,6 +128,10 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
       setError(result.message);
       return;
     }
+    // The invite row exists either way, so the dialog closes either way. What
+    // differs is whether the invitee has been told: `emailSent === false` is
+    // the only case that needs saying (undefined/true need no notice).
+    setNotice(result.emailSent === false ? EMAIL_NOT_SENT_NOTICE : null);
     closeInvite();
   }
 
@@ -159,6 +175,15 @@ export function StaffManager({ businessName, roster, actorRole }: StaffManagerPr
           </Button>
         ) : null}
       </div>
+
+      {notice ? (
+        <p
+          role="status"
+          className="rounded-md3-sm border border-outline-variant bg-surface-container px-4 py-3 text-body-m text-on-surface"
+        >
+          {notice}
+        </p>
+      ) : null}
 
       {roster.length === 0 ? (
         <EmptyState icon="group_add" title="Just you, for now" body="Invite a teammate to get started." />

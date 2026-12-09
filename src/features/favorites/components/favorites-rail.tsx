@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ShopImage } from "@/components/consumer/shop-image";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -48,8 +49,8 @@ export function FavoritesRail({ favorites }: { favorites: readonly FavoriteRailI
           >
             <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-container text-title-s text-on-primary-container">
               {favorite.logoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element -- external merchant-hosted image, next/image domain allowlisting not set up for this slice
-                <img src={favorite.logoUrl} alt="" className="h-full w-full object-cover" />
+                // size-10 = 40px. alt="" because the name is the next element.
+                <ShopImage src={favorite.logoUrl} alt="" size={40} className="h-full w-full object-cover" />
               ) : (
                 favorite.name.charAt(0).toUpperCase()
               )}

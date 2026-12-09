@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 
+import { supabaseImageRemotePatterns } from "./src/components/consumer/shop-image-host";
 import { AVATAR_ACTION_BODY_LIMIT_BYTES } from "./src/features/identity/avatar";
 import { buildSecurityHeaders } from "./src/lib/security-headers";
 
@@ -29,6 +30,19 @@ const nextConfig: NextConfig = {
        */
       bodySizeLimit: AVATAR_ACTION_BODY_LIMIT_BYTES,
     },
+  },
+  images: {
+    // Shop logos and covers (src/components/consumer/shop-image.tsx) are public
+    // objects on the project's own Supabase storage. The host is derived here,
+    // at config load, from the same variable the app uses - and the helper
+    // returns [] instead of throwing when it is a placeholder or missing, as it
+    // is in the CI build (https://example.supabase.co). No pattern just means
+    // those images render unoptimized; a throw would fail `next build`.
+    //
+    // The CSP needs nothing new: optimized images are same-origin
+    // (/_next/image, covered by img-src 'self'), and src/proxy.ts already
+    // excludes /_next/image from its matcher.
+    remotePatterns: supabaseImageRemotePatterns(process.env.NEXT_PUBLIC_SUPABASE_URL),
   },
   // Doc 15 "Transport & headers": baseline headers on every route. Built from env at
   // config load; the CSP is split: safe directives enforced, allow-list report-only (see src/lib/security-headers.ts).

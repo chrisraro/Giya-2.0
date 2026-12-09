@@ -49,7 +49,7 @@ vi.mock("@/lib/supabase/service", () => ({
   createServiceRoleClient: mocks.serviceClient,
 }));
 
-vi.mock("./notify", () => ({ sendStaffInviteEmail: vi.fn(async () => undefined) }));
+vi.mock("./notify", () => ({ sendStaffInviteEmail: vi.fn(async () => ({ sent: true })) }));
 
 const service = await import("./service");
 const { sendStaffInviteEmail } = await import("./notify");
@@ -537,8 +537,41 @@ describe("inviteStaff: writing the row", () => {
     await service.inviteStaff(BUSINESS, OWNER_ACTOR, { email: "new@example.com", role: "staff" });
 
     expect(sendStaffInviteEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ to: "new@example.com", businessName: "Kape Diaria", role: "staff" }),
+      expect.objectContaining({
+        staffId: "staff-row-1",
+        to: "new@example.com",
+        businessName: "Kape Diaria",
+        role: "staff",
+      }),
     );
+  });
+
+  it("reports emailSent: true when the invite email was accepted for delivery", async () => {
+    serviceTable("business_staff").__result = { data: baseStaffRow(), error: null };
+
+    const result = await service.inviteStaff(BUSINESS, OWNER_ACTOR, {
+      email: "new@example.com",
+      role: "staff",
+    });
+
+    expect(result).toMatchObject({ ok: true, emailSent: true });
+  });
+
+  it("keeps the invite but reports emailSent: false when the email could not be sent", async () => {
+    // Mutant: dropping the send result (the old behaviour) reported plain
+    // success, so the inviter waited on an email that never left. Mutant the
+    // other way: treating a failed send as a failed invite would delete a row
+    // that is valid, audited and can still be delivered by sharing the link.
+    serviceTable("business_staff").__result = { data: baseStaffRow(), error: null };
+    vi.mocked(sendStaffInviteEmail).mockResolvedValueOnce({ sent: false, reason: "resend 422" });
+
+    const result = await service.inviteStaff(BUSINESS, OWNER_ACTOR, {
+      email: "new@example.com",
+      role: "staff",
+    });
+
+    expect(result).toMatchObject({ ok: true, emailSent: false, data: { id: "staff-row-1" } });
+    expect(serviceTable("business_staff").delete).not.toHaveBeenCalled();
   });
 
   it("refuses cleanly (never throws) when no service-role key is configured", async () => {

@@ -131,14 +131,17 @@ export async function mintRedemptionToken(
   };
 }
 
-// Verifies and consumes a redemption token. Succeeds at most once per
-// minted token: the Redis record for its jti is atomically read-and-deleted
-// (GETDEL), so a second call for the same token always sees it already
-// gone and throws, even under concurrent requests.
-export async function consumeRedemptionToken(
-  token: string,
-): Promise<RedemptionTokenPayload> {
-  let payload: RedemptionTokenPayload;
+// Verifies a redemption token's signature and expiry and returns what it
+// names, WITHOUT consuming it: no Redis call at all. This exists so a caller
+// can learn which business the token is for and decide whether the person
+// presenting it may spend it BEFORE the one-shot GETDEL below. Consuming first
+// let any signed-in account that saw a customer's QR burn it (see
+// service.ts's validateRedemptionAsStaff).
+//
+// A payload returned from here is NOT proof the token is still live - it may
+// already have been used or displaced by a newer mint. Only
+// consumeRedemptionToken answers that, and it must still be called.
+export async function readRedemptionToken(token: string): Promise<RedemptionTokenPayload> {
   try {
     const verified = await jwtVerify(token, getSecretKey(), {
       algorithms: ["HS256"],
@@ -150,7 +153,7 @@ export async function consumeRedemptionToken(
     // payload also carries iat/exp, which are not part of this module's
     // return contract.
     const { claimId, businessId, jti } = verified.payload;
-    payload = { claimId, businessId, jti };
+    return { claimId, businessId, jti };
   } catch {
     // Any verify failure (bad signature, malformed token, expired exp,
     // missing claims) collapses to the same error and code: callers must
@@ -158,6 +161,16 @@ export async function consumeRedemptionToken(
     // or error-message side channel.
     throw new RedemptionTokenError();
   }
+}
+
+// Verifies and consumes a redemption token. Succeeds at most once per
+// minted token: the Redis record for its jti is atomically read-and-deleted
+// (GETDEL), so a second call for the same token always sees it already
+// gone and throws, even under concurrent requests.
+export async function consumeRedemptionToken(
+  token: string,
+): Promise<RedemptionTokenPayload> {
+  const payload = await readRedemptionToken(token);
 
   const storedClaimId = await getDel(redisKey("redeem", "jti", payload.jti));
   if (storedClaimId === null || storedClaimId !== payload.claimId) {

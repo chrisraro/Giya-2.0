@@ -146,6 +146,49 @@ describe("StaffManager: sending an invite", () => {
     );
   });
 
+  it("says so when the invite was saved but its email could not be sent", async () => {
+    // Mutant: treating `ok: true` as "the email went out" closed the dialog
+    // silently, and the inviter waited on a message that never left.
+    vi.mocked(actions.inviteStaffAction).mockResolvedValue({
+      ok: true,
+      data: staffRow({ id: "new-1" }),
+      emailSent: false,
+    });
+    renderManager();
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "new@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Invite created, but the email could not be sent.",
+    );
+    // The invite DID happen, so the dialog still closes.
+    expect(screen.queryByLabelText("Email address")).not.toBeInTheDocument();
+  });
+
+  it("shows no email warning when the invite email was sent", async () => {
+    vi.mocked(actions.inviteStaffAction).mockResolvedValue({
+      ok: true,
+      data: staffRow({ id: "new-1" }),
+      emailSent: true,
+    });
+    renderManager();
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "new@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
+
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Email address")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows the server's refusal instead of closing the dialog", async () => {
     vi.mocked(actions.inviteStaffAction).mockResolvedValue({
       ok: false,
