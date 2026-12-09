@@ -9,7 +9,7 @@ import { guardReadFailure } from "@/lib/actions/read-failure";
 import { createClient } from "@/lib/supabase/server";
 import { BUSINESS_SUSPENDED_MESSAGE, resolveStaffAccess } from "@/features/businesses/server/resolve-owner-business";
 
-import { CAMPAIGN_ROLES } from "./roles";
+import { CAMPAIGN_ROLES, POINTS_RULE_ROLES } from "./roles";
 
 import {
   baseRuleSchema,
@@ -232,6 +232,13 @@ export async function endCampaign(input: {
 export async function upsertBaseRule(input: unknown): Promise<ActionResult<PointsRuleRow>> {
   const auth = await requireOwnerBusiness();
   if (!auth.ok) return auth.result;
+
+  // requireOwnerBusiness admits marketing (the campaigns entry gate); the doc
+  // 01 matrix row "Edit points rules" is narrower. Refuse here, before any
+  // read or write, so marketing never reaches the RLS refusal.
+  if (!(POINTS_RULE_ROLES as readonly string[]).includes(auth.actor.role)) {
+    return { ok: false, message: "Only the owner or a manager can change the earning rule." };
+  }
 
   const parsed = baseRuleSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: firstIssueMessage(parsed.error) };

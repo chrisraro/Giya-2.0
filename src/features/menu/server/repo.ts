@@ -252,6 +252,9 @@ export async function updateProduct(
   if (input.status === "hidden") {
     const cascadeError = await cascadeHideChildren(productId);
     if (cascadeError) return { data: null, error: cascadeError };
+  } else if (input.status !== undefined && !data.deleted_at) {
+    const restoreError = await restoreChildren(productId);
+    if (restoreError) return { data: null, error: restoreError };
   }
 
   return { data, error: null };
@@ -264,10 +267,8 @@ export async function updateProduct(
 // product's children would otherwise still leak through the public
 // consumer-menu read. Cascade `is_available = false` to a product's live
 // variants/addons in the same logical operation whenever the product
-// becomes non-public (hidden or archived). Un-hiding (status back to
-// 'active') deliberately does NOT auto re-enable children - that's left to
-// explicit addVariant/removeVariant-style toggles so a merchant doesn't
-// accidentally resurrect a variant/add-on they'd manually 86'd earlier.
+// becomes non-public (hidden or archived). The reverse is restoreChildren
+// below, run when a live product's status moves back to a public one.
 // Returns null on success, or an error to propagate when either child update
 // fails. Both updates are awaited via Promise.all and their results checked
 // individually - the caller must not report ok:true if either one errored,
@@ -285,6 +286,42 @@ async function cascadeHideChildren(productId: string): Promise<{ message: string
   }
   if (addonsResult.error) {
     return { message: `Failed to hide product add-ons: ${addonsResult.error.message}` };
+  }
+
+  return null;
+}
+
+// Undoes cascadeHideChildren when a product's status moves to a public one
+// ('active' / 'sold_out'). This used to be skipped on purpose, "so a merchant
+// doesn't resurrect a variant they'd manually 86'd" - but the app has no
+// per-variant or per-add-on availability toggle (they can only be added or
+// removed), so the cascade is the ONLY thing that ever sets a child's
+// is_available to false. Skipping the restore meant hide-then-unhide left the
+// product on the public menu with its sizes and add-ons gone for good, while
+// the portal still listed them. If a per-child toggle is ever added, this must
+// start remembering which children the cascade switched off.
+// Callers must not run it for an archived product: archived rows stay
+// non-public, and the children's public RLS policy only checks is_available.
+async function restoreChildren(productId: string): Promise<{ message: string } | null> {
+  const supabase = await createClient();
+  const [variantsResult, addonsResult] = await Promise.all([
+    supabase
+      .from("product_variants")
+      .update({ is_available: true })
+      .eq("product_id", productId)
+      .is("deleted_at", null),
+    supabase
+      .from("product_addons")
+      .update({ is_available: true })
+      .eq("product_id", productId)
+      .is("deleted_at", null),
+  ]);
+
+  if (variantsResult.error) {
+    return { message: `Failed to restore product variants: ${variantsResult.error.message}` };
+  }
+  if (addonsResult.error) {
+    return { message: `Failed to restore product add-ons: ${addonsResult.error.message}` };
   }
 
   return null;
@@ -309,6 +346,9 @@ export async function setProductStatus(
   if (status === "hidden") {
     const cascadeError = await cascadeHideChildren(productId);
     if (cascadeError) return { data: null, error: cascadeError };
+  } else if (!data.deleted_at) {
+    const restoreError = await restoreChildren(productId);
+    if (restoreError) return { data: null, error: restoreError };
   }
 
   return { data, error: null };

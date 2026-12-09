@@ -918,6 +918,42 @@ describe("setCampaignStatus optimistic concurrency guard", () => {
 // ------------------------------------------------------------- upsertBaseRule
 
 describe("actions: upsertBaseRule", () => {
+  // Doc 01 matrix: "Edit points rules" is owner and manager only. Marketing
+  // passes the campaigns entry gate, so without a narrower check here the
+  // write reached RLS and came back as a raw policy error.
+  it("refuses the marketing role cleanly, before any points_rules read or write", async () => {
+    table("business_staff").__result = { data: { business_id: "biz-1", role: "marketing" }, error: null };
+
+    const result = await actions.upsertBaseRule({
+      ruleType: "amount_rate",
+      rateCentavosPerPoint: 100,
+      rounding: "floor",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      message: "Only the owner or a manager can change the earning rule.",
+    });
+    expect(table("points_rules").select).not.toHaveBeenCalled();
+    expect(table("points_rules").insert).not.toHaveBeenCalled();
+    expect(table("points_rules").update).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("still lets a manager set the base rule", async () => {
+    table("business_staff").__result = { data: { business_id: "biz-1", role: "manager" }, error: null };
+    table("points_rules").maybeSingle = vi.fn(async () => ({ data: null, error: null }));
+    table("points_rules").__result = { data: { id: "rule-1" }, error: null };
+
+    const result = await actions.upsertBaseRule({
+      ruleType: "amount_rate",
+      rateCentavosPerPoint: 100,
+      rounding: "floor",
+    });
+
+    expect(result.ok).toBe(true);
+  });
+
   it("returns a typed failure, and writes nothing, when the existing-rule read errors", async () => {
     // A swallowed read error looks like "no rule yet" and would insert a
     // duplicate base rule next to the one that exists.

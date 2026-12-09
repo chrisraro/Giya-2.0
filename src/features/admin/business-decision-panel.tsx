@@ -123,6 +123,15 @@ export function BusinessDecisionPanel({
         </p>
       )}
 
+      {/* Rendered outside the reason box on purpose: a successful decision
+          closes that box (setOpen(null)), so a message that lived inside it
+          could never be seen. Opening another decision clears it (toggle). */}
+      {result !== null && result.ok && (
+        <p role="status" className="text-body-s text-primary">
+          {result.message}
+        </p>
+      )}
+
       {open !== null && (
         <div className="flex flex-col gap-2 rounded-md3-sm border border-outline-variant p-3">
           <p className="text-body-s text-on-surface-variant">{COPY[open].description}</p>

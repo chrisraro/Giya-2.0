@@ -56,11 +56,14 @@ export default function AdminLoginPage() {
           .eq("is_active", true)
           .maybeSingle();
 
+        // An already signed-in admin skips the form. Anyone else just sees it:
+        // this page is linked from the public marketing footer, so a merchant
+        // or consumer who opens it must NOT be signed out of their own account
+        // (it used to call signOut() here for every non-admin session). The
+        // admin area is gated server-side, so leaving their session alone
+        // grants nothing.
         if (adminData) {
           router.push("/admin");
-        } else {
-          // If signed in as a non-admin consumer, sign out immediately when on the admin login page
-          await supabase.auth.signOut();
         }
       }
     });
