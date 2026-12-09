@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { EmptyState } from "@/components/consumer/empty-state";
 
@@ -43,9 +44,34 @@ export interface WalletReceiptActivityProps {
 }
 
 export function WalletReceiptActivity({ userId, initialReceipts }: WalletReceiptActivityProps) {
+  const router = useRouter();
   const [entries, setEntries] = React.useState<ReceiptListItemDTO[]>(() => [...initialReceipts]);
 
   const watching = entries.some((entry) => isPendingStatus(entry.status));
+
+  // An approval moves points, and the balances and the Activity ledger around
+  // this island are server-rendered: without a refresh they keep the pre-award
+  // figures next to a row that says "Points added". Watching `entries` rather
+  // than the Realtime handler covers the poll fallback with the same rule.
+  // Receipts that arrived already approved are seeded as seen, so a wallet
+  // that merely opens does not refresh itself.
+  const seenApproved = React.useRef<Set<string>>(
+    new Set(
+      initialReceipts
+        .filter((entry) => entry.status === "approved")
+        .map((entry) => entry.receiptId),
+    ),
+  );
+  React.useEffect(() => {
+    let becameApproved = false;
+    for (const entry of entries) {
+      if (entry.status === "approved" && !seenApproved.current.has(entry.receiptId)) {
+        seenApproved.current.add(entry.receiptId);
+        becameApproved = true;
+      }
+    }
+    if (becameApproved) router.refresh();
+  }, [entries, router]);
 
   const refreshEntry = React.useCallback(async (receiptId: string) => {
     const fresh = await fetchReceiptDetail(receiptId);

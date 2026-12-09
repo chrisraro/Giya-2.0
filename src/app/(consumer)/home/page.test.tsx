@@ -320,10 +320,12 @@ describe("/home on real data", () => {
     // Two balance cards plus one shop card. The header's notification bell is
     // a link too and is deliberately excluded here: this assertion is about
     // the CARDS, and counting a header affordance among them would make it
-    // fail the next time the shell grows one.
+    // fail the next time the shell grows one. Same for the "More on Giya"
+    // row: plain text links to /cards and /discover, not cards.
     const cards = screen
       .getAllByRole("link")
-      .filter((link) => link.getAttribute("href") !== "/notifications");
+      .filter((link) => link.getAttribute("href") !== "/notifications")
+      .filter((link) => link.closest('nav[aria-label="More on Giya"]') === null);
     expect(cards).toHaveLength(3);
   });
 
@@ -462,6 +464,20 @@ describe("/home greeting clock", () => {
 
     expect(screen.getByText("Magandang gabi, Ana")).toBeInTheDocument();
     vi.useRealTimers();
+  });
+});
+
+describe("/home onward links", () => {
+  // /cards and /discover are not in the bottom nav and nothing else linked to
+  // them, so both routes were reachable only by typing the URL.
+  it("links to the stamp cards and to the full shop list, even on an empty account", async () => {
+    await renderHome();
+
+    expect(screen.getByRole("link", { name: "Stamp cards" })).toHaveAttribute("href", "/cards");
+    expect(screen.getByRole("link", { name: "See all shops" })).toHaveAttribute(
+      "href",
+      "/discover",
+    );
   });
 });
 

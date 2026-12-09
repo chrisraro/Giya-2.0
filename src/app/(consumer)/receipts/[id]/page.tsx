@@ -52,7 +52,9 @@ export default async function ReceiptDetailPage({
           </Badge>
         </div>
         <p className="mt-1 text-body-s text-on-surface-variant">
-          Submitted {new Date(receipt.createdAt).toLocaleString("en-PH")}
+          {/* Manila explicitly: the server renders this, and its zone is UTC
+              once deployed, which put late-evening receipts on the wrong day. */}
+          Submitted {new Date(receipt.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
         </p>
       </header>
 

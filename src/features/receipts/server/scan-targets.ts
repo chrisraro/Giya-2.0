@@ -72,7 +72,7 @@ export async function loadScanTargets(args: LoadScanTargetsArgs = {}): Promise<S
 
 /**
  * The caller's most recently visited shops. `business_customers` rows are
- * RLS-scoped to the consumer themselves, so this is the cheap version of
+ * filtered to the consumer themselves, so this is the cheap version of
  * "where do you actually shop": one indexed read of rows that already exist
  * because a previous scan or claim created them.
  *
@@ -84,9 +84,18 @@ export async function loadScanTargets(args: LoadScanTargetsArgs = {}): Promise<S
 async function loadRecentlyVisited(): Promise<BusinessSummary[]> {
   const supabase = await createClient();
 
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+
   const { data, error } = await supabase
     .from("business_customers")
     .select("business_id, last_visit_at")
+    // Not redundant with RLS: business_customers_staff_select is ORed with the
+    // consumer policy, so a staff member scanning as a consumer would otherwise
+    // get every customer row of their own shop and see it repeated here.
+    .eq("consumer_id", user.id)
     .order("last_visit_at", { ascending: false, nullsFirst: false })
     .limit(SCAN_RECENT_LIMIT);
 

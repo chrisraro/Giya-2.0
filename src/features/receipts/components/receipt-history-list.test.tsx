@@ -6,6 +6,7 @@ import {
   ReceiptHistoryList,
   ReceiptHistoryRow,
   RECEIPT_FILTERS,
+  receiptFilterStatuses,
   receiptTitle,
 } from "./receipt-history-list";
 
@@ -63,6 +64,14 @@ describe("status filter chips", () => {
       "Approved",
       "Not accepted",
     ]);
+  });
+
+  it("widens the Processing chip to queued receipts, and leaves the others exact", () => {
+    // A receipt is `queued` from submit until the worker claims it, and reads
+    // "Processing receipt" on its row the whole time.
+    expect(receiptFilterStatuses("processing")).toEqual(["queued", "processing"]);
+    expect(receiptFilterStatuses("review")).toBe("review");
+    expect(receiptFilterStatuses(null)).toBeUndefined();
   });
 
   it("renders each chip as a link that puts the filter in the URL", () => {

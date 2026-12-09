@@ -25,6 +25,11 @@ const mocks = vi.hoisted(() => ({
   removeChannel: vi.fn(),
   fetchReceiptDetail: vi.fn(),
   fetchMyReceipts: vi.fn(),
+  refresh: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: mocks.refresh }),
 }));
 
 vi.mock("@/lib/supabase/client", () => ({
@@ -90,6 +95,7 @@ beforeEach(() => {
   mocks.removeChannel.mockClear();
   mocks.fetchReceiptDetail.mockReset();
   mocks.fetchMyReceipts.mockReset();
+  mocks.refresh.mockReset();
 });
 
 afterEach(() => {
@@ -188,6 +194,31 @@ describe("the flip", () => {
 
     await waitFor(() => expect(screen.getByText("+245 pts")).toBeInTheDocument());
     expect(mocks.fetchReceiptDetail).toHaveBeenCalledWith(RECEIPT_ID);
+  });
+
+  // Regression: the island flipped only itself, so the server-rendered
+  // balances and Activity ledger above it kept showing the pre-award figures
+  // right next to a row saying "Points added".
+  it("re-renders the server parts of the wallet when a receipt becomes approved", () => {
+    mocks.fetchReceiptDetail.mockReturnValue(new Promise(() => {}));
+
+    renderWallet([receipt({ status: "processing" })]);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+
+    emitChange({ status: "approved" });
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refresh for a receipt that was already approved on arrival, or for a non-award flip", () => {
+    renderWallet([
+      receipt({ receiptId: "already-approved", status: "approved", pointsAwarded: 10 }),
+      receipt({ status: "processing" }),
+    ]);
+
+    emitChange({ status: "review" });
+
+    expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
   it("never shows a points number between the approval event and the ledger read", () => {

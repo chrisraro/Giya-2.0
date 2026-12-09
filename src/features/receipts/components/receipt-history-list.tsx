@@ -41,6 +41,19 @@ export const RECEIPT_FILTERS: readonly { value: ReceiptStatus | null; label: str
   { value: "rejected", label: "Not accepted" },
 ];
 
+/**
+ * The database statuses a chip stands for. Only "Processing" is wider than its
+ * own value: a receipt is `queued` from submit until the worker claims it and
+ * its row already reads "Processing receipt", so an exact match on
+ * `processing` hid a just-submitted receipt from the one chip that names it.
+ */
+export function receiptFilterStatuses(
+  status: ReceiptStatus | null,
+): ReceiptStatus | readonly ReceiptStatus[] | undefined {
+  if (status === null) return undefined;
+  return status === "processing" ? ["queued", "processing"] : status;
+}
+
 const CHIP_BASE =
   "inline-flex h-8 shrink-0 items-center rounded-full px-4 text-label-l transition-colors duration-200 ease-standard outline-none focus-visible:ring-2 focus-visible:ring-primary";
 

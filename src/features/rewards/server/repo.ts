@@ -194,7 +194,12 @@ export async function listMyClaims(): Promise<MyClaimDTO[]> {
     .eq("consumer_id", userId)
     .order("claimed_at", { ascending: false });
 
-  if (error || !claims || claims.length === 0) return [];
+  // A failed read is an error, not "Nothing claimed yet": telling somebody
+  // holding a live claim that they have none is the same lie getMyBalances
+  // refuses to tell. /rewards lets this reach the consumer error boundary,
+  // exactly as it already does for listClaimableRewards beside it.
+  if (error) throw new Error(`listMyClaims: claims read failed: ${error.message}`);
+  if (!claims || claims.length === 0) return [];
 
   const rewardIds = Array.from(new Set(claims.map((c) => c.reward_id)));
   const businessIds = Array.from(new Set(claims.map((c) => c.business_id)));

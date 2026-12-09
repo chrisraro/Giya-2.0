@@ -170,7 +170,11 @@ export async function proxy(request: NextRequest) {
   if (needsSession && !user) {
     const targetLogin = isAdmin ? "/admin/login" : "/login";
     const loginUrl = new URL(targetLogin, request.url);
-    loginUrl.searchParams.set("next", pathname);
+    // Path AND query: a signed-out tap on a shop's "Scan receipt" is
+    // /scan?business=..., and a bare pathname returned them from login to the
+    // chooser with the shop forgotten. getSafeRedirect on the login pages
+    // already preserves a same-origin path's search string.
+    loginUrl.searchParams.set("next", pathname + request.nextUrl.search);
     return copySessionCookies(response, NextResponse.redirect(loginUrl));
   }
 

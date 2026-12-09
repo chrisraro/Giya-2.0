@@ -56,7 +56,10 @@ export default async function WalletBusinessPage({
           />
         ) : (
           ledger.map((tx) => {
-            const isEarn = tx.type === "earn";
+            // By sign, not by type: `points` is already signed in the ledger
+            // (a redeem is negative, a reversal of one is positive), so the
+            // amount carries its own minus and only a credit needs a "+".
+            const isCredit = tx.points > 0;
             return (
               <div
                 key={tx.id}
@@ -66,7 +69,7 @@ export default async function WalletBusinessPage({
                   <div className="flex items-center gap-2">
                     <Badge
                       className={
-                        isEarn
+                        isCredit
                           ? "bg-primary-container text-on-primary-container"
                           : "bg-error-container text-on-error-container"
                       }
@@ -75,6 +78,7 @@ export default async function WalletBusinessPage({
                     </Badge>
                     <span className="text-label-s text-on-surface-variant">
                       {new Date(tx.createdAt).toLocaleDateString("en-PH", {
+                        timeZone: "Asia/Manila",
                         month: "short",
                         day: "numeric",
                         year: "numeric",
@@ -87,10 +91,10 @@ export default async function WalletBusinessPage({
                 </div>
                 <p
                   className={`font-mono text-title-m font-bold ${
-                    isEarn ? "text-primary" : "text-error"
+                    isCredit ? "text-primary" : "text-error"
                   }`}
                 >
-                  {isEarn ? `+${tx.points}` : `-${tx.points}`} pts
+                  {isCredit ? `+${tx.points}` : tx.points} pts
                 </p>
               </div>
             );

@@ -217,6 +217,35 @@ describe("completeConsumerOnboarding", () => {
     expect(mocks.consumersUpdate).toHaveBeenCalledWith({ city_id: null, push_enabled: false });
   });
 
+  // Regression: Google on /signup lands an EXISTING account on /onboarding
+  // (auth/callback follows next=/onboarding unconditionally), and finishing or
+  // skipping the wizard wrote city_id: null over the city they had saved.
+  it("CRITICAL: leaves city and push alone for a profile that is already onboarded", async () => {
+    mockAuthed();
+    mocks.profilesMaybeSingle.mockResolvedValue({
+      data: { onboarded_at: "2026-09-01T00:00:00.000Z" },
+      error: null,
+    });
+
+    const result = await completeConsumerOnboarding({ cityName: null, pushEnabled: false });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.profilesSelect).toHaveBeenCalledWith("onboarded_at");
+    expect(mocks.consumersUpdate).not.toHaveBeenCalled();
+    // The original stamp is history, not something a second pass re-dates.
+    expect(mocks.profilesUpdate).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when it cannot tell whether the profile is onboarded", async () => {
+    mockAuthed();
+    mocks.profilesMaybeSingle.mockResolvedValue({ data: null, error: { message: "read failed" } });
+
+    const result = await completeConsumerOnboarding({ cityName: null, pushEnabled: false });
+
+    expect(result).toEqual({ ok: false, message: "read failed" });
+    expect(mocks.consumersUpdate).not.toHaveBeenCalled();
+  });
+
   it("returns ok:false without touching any table when unauthenticated", async () => {
     mockUnauthenticated();
 

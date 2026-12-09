@@ -226,6 +226,22 @@ describe("listMyReceipts", () => {
     expect(recordedFor("receipts")[0]?.eq).toContainEqual(["status", "review"]);
   });
 
+  // The "Processing" chip covers two pipeline states: a just-submitted receipt
+  // sits at `queued` until the worker picks it up, and an exact match on
+  // `processing` left it missing from the one chip that describes it.
+  it("matches every status in a set when the filter spans more than one", async () => {
+    await listMyReceipts({
+      userId: USER_ID,
+      limit: 25,
+      cursor: null,
+      status: ["queued", "processing"],
+    });
+
+    const recorded = recordedFor("receipts")[0];
+    expect(recorded?.in).toContainEqual(["status", ["queued", "processing"]]);
+    expect(recorded?.eq.some(([column]) => column === "status")).toBe(false);
+  });
+
   it("throws when the query fails (an outage is not an empty history)", async () => {
     state.results.set("receipts", { data: null, error: { message: "boom" } });
 
