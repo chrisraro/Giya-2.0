@@ -400,6 +400,109 @@ function VerificationStep({
   );
 }
 
+/** A document the upload action refused or never answered for, and why. */
+type FailedDocument = {
+  document: PickedDocument;
+  message: string;
+};
+
+/**
+ * What did not save AFTER the business itself was created.
+ *
+ * Registration succeeding and these failing is a real, reachable state (the
+ * RPC is one transaction, the hours write and each upload are separate calls),
+ * and it used to be logged to the console while the merchant was sent to the
+ * dashboard believing their permit was in. They found out when verification
+ * was rejected.
+ */
+type FinishProblems = {
+  hoursFailed: boolean;
+  failedDocuments: FailedDocument[];
+};
+
+/** Shown when an upload call rejects outright (a dropped connection) rather
+ * than answering with its own reason. */
+const UPLOAD_UNREACHABLE_MESSAGE = "The upload did not go through. Check your connection.";
+
+/**
+ * Replaces the wizard once the business exists but something did not save.
+ *
+ * It replaces the steps rather than sitting above them on purpose: Back and
+ * the fields behind it edit a registration that has already been submitted and
+ * is not re-run (`register_business` is not idempotent), so leaving them on
+ * screen would offer edits that silently go nowhere.
+ */
+function FinishProblemsPanel({
+  problems,
+  busy,
+  onRetryUploads,
+  onContinue,
+}: {
+  problems: FinishProblems;
+  busy: boolean;
+  onRetryUploads: () => void;
+  onContinue: () => void;
+}) {
+  const hasFailedDocuments = problems.failedDocuments.length > 0;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div
+        role="alert"
+        className="flex flex-col gap-3 rounded-md3-md bg-error-container p-4 text-on-error-container"
+      >
+        <h2 className="text-title-m">Your business is set up, but not everything was saved</h2>
+        {hasFailedDocuments ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-body-m">
+              {problems.failedDocuments.length === 1
+                ? "This document did not upload:"
+                : "These documents did not upload:"}
+            </p>
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-body-m">
+              {problems.failedDocuments.map((failed, index) => (
+                <li key={`${failed.document.file.name}-${index}`}>
+                  <span className="font-medium break-all">{failed.document.file.name}</span>
+                  {": "}
+                  {failed.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {problems.hoursFailed ? (
+          <p className="text-body-m">
+            Your opening hours were not saved. Set them in Settings once you are in your dashboard.
+          </p>
+        ) : null}
+        {hasFailedDocuments ? (
+          <p className="text-body-s">
+            We cannot review your business without its documents. Try again now, or add them later
+            from Settings.
+          </p>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {hasFailedDocuments ? (
+          <Button type="button" variant="filled" size="touch" disabled={busy} onClick={onRetryUploads}>
+            {busy ? "Uploading..." : "Try uploading again"}
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant={hasFailedDocuments ? "text" : "filled"}
+          size="touch"
+          disabled={busy}
+          onClick={onContinue}
+        >
+          Continue to dashboard
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function BusinessOnboardingPage() {
   const router = useRouter();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -429,6 +532,10 @@ export default function BusinessOnboardingPage() {
 
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+  // Non-null once the business exists but hours and/or documents did not save.
+  // While it is set the wizard is replaced by <FinishProblemsPanel>, so nothing
+  // on screen can run registration a second time.
+  const [problems, setProblems] = React.useState<FinishProblems | null>(null);
 
   function handleHourChange(key: keyof HoursState, value: string) {
     setHours((prev) => ({ ...prev, [key]: value }));
@@ -483,11 +590,11 @@ export default function BusinessOnboardingPage() {
       setError(result.message);
       return;
     }
-    if (!result.hoursSaved) {
-      // The business exists, so the merchant goes on to the dashboard either
-      // way. Saying so beats a silent drop, and Settings is one screen away.
-      console.error("[onboarding] the business was created but its hours were not saved");
-    }
+    // The business exists from here on. Nothing below may send the merchant
+    // back through `registerBusiness`: it is not idempotent, and a second press
+    // would create a second shop.
+    const hoursFailed = !result.hoursSaved;
+
     // Refresh the session BEFORE uploading, not merely before navigating.
     //
     // The token issued at sign-up/sign-in predates the `business_staff` row
@@ -500,26 +607,70 @@ export default function BusinessOnboardingPage() {
     const supabase = createClient();
     await supabase.auth.refreshSession();
 
-    // Documents are uploaded one at a time and sequentially, not with
-    // Promise.all: each is a multipart body of up to 20MB, and firing five at
-    // once at a merchant on Philippine mobile data is how a wizard appears to
-    // hang. A failure does NOT stop the others or block the dashboard - the
-    // business exists by now, `register_business` is not idempotent, and
-    // Settings is where a missing document gets re-added.
-    const failedDocuments: string[] = [];
-    for (const document of documents) {
+    const failedDocuments = await uploadDocuments(documents);
+
+    if (hoursFailed || failedDocuments.length > 0) {
+      // Stop here and say what is missing. Both of these used to be a
+      // console.error followed by the push below, so the merchant reached the
+      // dashboard believing everything had saved. They can still go on (the
+      // panel offers it, and Settings is where either gets fixed), but only by
+      // choosing to.
+      setProblems({ hoursFailed, failedDocuments });
+      setSubmitting(false);
+      return;
+    }
+
+    goToDashboard();
+  }
+
+  /**
+   * Uploads each document and returns the ones that did not arrive.
+   *
+   * One at a time and sequentially, not with Promise.all: each is a multipart
+   * body of up to 20MB, and firing five at once at a merchant on Philippine
+   * mobile data is how a wizard appears to hang. A failure does not stop the
+   * others, so one bad file never costs the merchant the good ones.
+   */
+  async function uploadDocuments(toUpload: PickedDocument[]): Promise<FailedDocument[]> {
+    const failed: FailedDocument[] = [];
+    for (const document of toUpload) {
       const payload = new FormData();
       payload.set("document", document.file);
       payload.set("docType", document.docType);
       // No businessId: the action resolves the tenant from the caller's own
       // membership, so this form cannot name somebody else's.
-      const uploaded = await uploadVerificationDocument(payload);
-      if (!uploaded.ok) failedDocuments.push(document.file.name);
+      try {
+        const uploaded = await uploadVerificationDocument(payload);
+        if (!uploaded.ok) failed.push({ document, message: uploaded.message });
+      } catch {
+        // A rejected call (connection dropped mid-body) is a failed upload like
+        // any other. Left unhandled it stranded the button on "Setting up..."
+        // with the business already created.
+        failed.push({ document, message: UPLOAD_UNREACHABLE_MESSAGE });
+      }
     }
+    return failed;
+  }
 
-    if (failedDocuments.length > 0) {
-      console.error("[onboarding] documents that did not upload", failedDocuments);
+  /** Re-sends ONLY the documents that failed. Never touches registration. */
+  async function retryFailedUploads() {
+    if (submitting || problems === null) return;
+    setSubmitting(true);
+    const failedDocuments = await uploadDocuments(
+      problems.failedDocuments.map((failed) => failed.document),
+    );
+    setSubmitting(false);
+
+    if (!problems.hoursFailed && failedDocuments.length === 0) {
+      goToDashboard();
+      return;
     }
+    // Something is still unsaved (the retry failed again, or the hours were
+    // never retryable from here): keep the panel up with what remains.
+    setProblems({ hoursFailed: problems.hoursFailed, failedDocuments });
+  }
+
+  function goToDashboard() {
     // Into the portal, which is what the button has always said. This used to
     // push to /business/pending-approval - a waiting room offering a "check
     // status" button and no way to do anything - and that was the real lockout
@@ -556,57 +707,68 @@ export default function BusinessOnboardingPage() {
       <div className="flex w-full max-w-lg flex-col gap-8">
         <WizardHeader steps={STEP_LABELS} activeIndex={step} />
 
-        {step === 0 && (
-          <BasicsStep
-            name={name}
-            onNameChange={setName}
-            businessType={businessType}
-            onBusinessTypeChange={setBusinessType}
-            city={city}
-            onCityChange={setCity}
+        {problems !== null ? (
+          <FinishProblemsPanel
+            problems={problems}
+            busy={submitting}
+            onRetryUploads={() => void retryFailedUploads()}
+            onContinue={goToDashboard}
           />
-        )}
-        {step === 1 && (
-          <LocationHoursStep
-            address={address}
-            onAddressChange={setAddress}
-            hours={hours}
-            onHourChange={handleHourChange}
-          />
-        )}
-        {step === 2 && (
-          <VerificationStep
-            documents={documents}
-            onPickFiles={handlePickFiles}
-            onRemoveFile={handleRemoveFile}
-            onDocTypeChange={handleDocTypeChange}
-            fileInputRef={fileInputRef}
-          />
-        )}
+        ) : (
+          <>
+            {step === 0 && (
+              <BasicsStep
+                name={name}
+                onNameChange={setName}
+                businessType={businessType}
+                onBusinessTypeChange={setBusinessType}
+                city={city}
+                onCityChange={setCity}
+              />
+            )}
+            {step === 1 && (
+              <LocationHoursStep
+                address={address}
+                onAddressChange={setAddress}
+                hours={hours}
+                onHourChange={handleHourChange}
+              />
+            )}
+            {step === 2 && (
+              <VerificationStep
+                documents={documents}
+                onPickFiles={handlePickFiles}
+                onRemoveFile={handleRemoveFile}
+                onDocTypeChange={handleDocTypeChange}
+                fileInputRef={fileInputRef}
+              />
+            )}
 
-        {error ? (
-          <p role="alert" className="text-body-s text-error">
-            {error}
-          </p>
-        ) : null}
+            {error ? (
+              <p role="alert" className="text-body-s text-error">
+                {error}
+              </p>
+            ) : null}
 
-        <div className="flex items-center gap-3">
-          {step > 0 && (
-            <Button type="button" variant="text" size="touch" onClick={goBack}>
-              Back
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant={isLastStep ? "filled" : "tonal"}
-            size="touch"
-            className="flex-1"
-            disabled={!canContinue || submitting}
-            onClick={goNext}
-          >
-            {isLastStep ? (submitting ? "Setting up..." : "Go to dashboard") : "Continue"}
-          </Button>
-        </div>
+            <div className="flex items-center gap-3">
+              {step > 0 && (
+                <Button type="button" variant="text" size="touch" onClick={goBack}>
+                  Back
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant={isLastStep ? "filled" : "tonal"}
+                size="touch"
+                className="flex-1"
+                disabled={!canContinue || submitting}
+                onClick={goNext}
+              >
+                {isLastStep ? (submitting ? "Setting up..." : "Go to dashboard") : "Continue"}
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

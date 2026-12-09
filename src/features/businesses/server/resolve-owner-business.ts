@@ -87,7 +87,14 @@ async function readMembership(
 
   const scoped = allowedRoles === null ? base : base.in("role", [...allowedRoles]);
 
+  // Oldest membership first, id as the tie-break. Without an ORDER BY the
+  // `.limit(1)` pick is the planner's, so a user active in two businesses could
+  // resolve to a different tenant between two calls in the same request (the
+  // layout's chrome on one shop, the page's data on another). Same order as
+  // `resolveReviewerContext` in receipts/review/access.ts.
   const { data, error } = await scoped
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle<{ business_id: string; role: string }>();
 
@@ -115,7 +122,7 @@ async function readBusiness(businessId: string): Promise<OwnerBusiness | null> {
 }
 
 /**
- * Resolves the signed-in caller's business by looking up their first active
+ * Resolves the signed-in caller's business by looking up their oldest active
  * `business_staff` row, then loading that business's id/slug/name/status.
  * Returns null if the caller has no session or no active membership. Never
  * accepts a business id from the client - this is the only path server

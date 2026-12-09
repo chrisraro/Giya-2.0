@@ -49,6 +49,7 @@ dns
 document_scanner
 domain
 done
+download
 draft
 edit
 email
@@ -74,7 +75,6 @@ home
 host
 hourglass_empty
 hourglass_top
-html
 http
 https
 image
@@ -112,12 +112,15 @@ pause
 pending
 person
 person_add
+person_search
 phone
 photo_camera
 photo_library
 portrait
 power_off
 preview
+print
+privacy
 privacy_tip
 public
 qr_code_scanner
@@ -156,6 +159,7 @@ support
 swap_horiz
 sweep
 switch
+table
 target
 terminal
 timeline
@@ -166,6 +170,7 @@ today
 token
 tune
 undo
+update
 upload
 upload_file
 verified
