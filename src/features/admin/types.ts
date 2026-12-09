@@ -327,6 +327,79 @@ export interface AdminBusinessReviewItem {
   hasMenu: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// `/admin/consumers` (doc 31 section 4.2)
+// ---------------------------------------------------------------------------
+
+/**
+ * One row of the consumer lookup. `email` is null when the address could not
+ * be read: `profiles` carries no email column (0002), so it comes from the
+ * auth admin API and a failed read must not read as "has no email".
+ */
+export interface AdminConsumerItem {
+  /** `profiles.id`, which is also `consumers.id` and the suspension subject. */
+  profileId: string;
+  displayName: string;
+  email: string | null;
+  cityName: string | null;
+  /** `profiles.created_at`, ISO-8601. */
+  joinedAt: string;
+  isSuspended: boolean;
+  suspendedReason: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// `/admin/audit` (doc 31 section 10)
+// ---------------------------------------------------------------------------
+
+/**
+ * One `audit_logs` row as the viewer renders it. `before`/`after` never reach
+ * the screen: they are jsonb of any size, so the reader reduces them to
+ * `changeSummary`, a short truncated sentence.
+ */
+export interface AuditLogItem {
+  id: string;
+  createdAt: string;
+  actorId: string | null;
+  actorKind: string;
+  actorRole: string | null;
+  actorName: string | null;
+  businessId: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  reason: string | null;
+  changeSummary: string | null;
+}
+
+/** The three searchParams filters, each already validated or null. */
+export interface AuditLogFilters {
+  actionPrefix: string | null;
+  businessId: string | null;
+  actorId: string | null;
+}
+
+export interface AuditLogPage {
+  items: AuditLogItem[];
+  /** Opaque keyset cursor for the next (older) page, null on the last page. */
+  nextCursor: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// `/admin/admins` (doc 31 section 4.1)
+// ---------------------------------------------------------------------------
+
+/** One `platform_admins` row with the profile name and auth email beside it. */
+export interface PlatformAdminItem {
+  userId: string;
+  displayName: string | null;
+  email: string | null;
+  role: string;
+  isActive: boolean;
+  /** `platform_admins.created_at`, ISO-8601. */
+  addedAt: string;
+}
+
 /** One reference-data choice (a business type or a city) for an admin form. */
 export interface RefOption {
   id: string;
