@@ -41,6 +41,7 @@ function connection(overrides: Partial<MetaConnectionView> = {}): MetaConnection
 function renderCard(props: Partial<React.ComponentProps<typeof MetaConnectionCard>> = {}) {
   return render(
     <MetaConnectionCard
+      businessId="11111111-1111-4111-8111-111111111111"
       view={props.view ?? view()}
       outcome={props.outcome ?? null}
       selectionId={props.selectionId ?? null}
@@ -57,7 +58,7 @@ describe("when the integration is dormant", () => {
     renderCard({ view: view({ configured: false }) });
 
     expect(screen.getByText("Not available yet")).toBeInTheDocument();
-    expect(screen.getByText(/still going through review/i)).toBeInTheDocument();
+    expect(screen.getByText(/set META_APP_ID and META_APP_SECRET/i)).toBeInTheDocument();
     // The whole point: no button that would open a broken consent dialog.
     expect(screen.queryByRole("button", { name: /connect/i })).not.toBeInTheDocument();
   });
@@ -70,7 +71,7 @@ describe("when the integration is dormant", () => {
 
   it("still explains what the feature is, so the card is not a mystery", () => {
     renderCard({ view: view({ configured: false }) });
-    expect(screen.getByText(/Connect your Facebook Page/i)).toBeInTheDocument();
+    expect(screen.getByText(/Connect this business.s Facebook Page/i)).toBeInTheDocument();
   });
 
   it("distinguishes missing app credentials from missing token storage", () => {
@@ -145,14 +146,14 @@ describe("when the integration is live", () => {
 
   it("tells a non-managing role who can do it", () => {
     renderCard({ view: view({ canManage: false }) });
-    expect(screen.getByText(/Ask an owner or manager/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ask an admin or super admin/i)).toBeInTheDocument();
   });
 
   it("points at the screen where the figures and the composer actually are", () => {
     renderCard();
     expect(
       screen.getByText(
-        "Your audience and engagement figures, and the announcement composer, are on the Marketing screen.",
+        "Audience and engagement figures, and the announcement composer, are below.",
       ),
     ).toBeInTheDocument();
   });
@@ -177,9 +178,7 @@ describe("when the integration is live", () => {
     // which is a different failure with the same cause.
     renderCard();
     expect(
-      screen.getByText(
-        "Connect your Facebook Page so Giya can read your audience and engagement figures. Giya posts to your Page only when you write an announcement and press Post.",
-      ),
+      screen.getByText(/Giya posts to the Page only when you write an announcement below and press Post\./),
     ).toBeInTheDocument();
   });
 });
@@ -235,7 +234,7 @@ describe("callback outcomes", () => {
 
   it("explains an account with no Pages as a fixable situation", () => {
     renderCard({ outcome: "no_pages" });
-    expect(screen.getByText(/does not manage any Page yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not manage any Page\. Ask the business to add you/i)).toBeInTheDocument();
   });
 
   it("ignores an outcome flag it does not recognise", () => {

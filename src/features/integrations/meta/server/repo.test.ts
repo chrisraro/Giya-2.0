@@ -5,9 +5,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/env", () => ({ env: {}, getServerEnv: () => ({}) }));
 
+// `createClient` here is the SERVICE-ROLE client's factory. Since 2026-12-10
+// the only reader is the admin console, and 0032's select policy admits a
+// business's own owner and manager only, so a session read would answer an
+// admin with nothing. The session client is mocked to throw: touching it at
+// all is the regression.
 const supabaseMock = vi.hoisted(() => ({ createClient: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: supabaseMock.createClient }));
-vi.mock("@/lib/supabase/service", () => ({ createServiceRoleClient: () => null }));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => {
+    throw new Error("the Meta repo must not open a session client");
+  },
+}));
+vi.mock("@/lib/supabase/service", () => ({
+  createServiceRoleClient: () => supabaseMock.createClient(),
+}));
 
 import { CLIENT_COLUMNS, TOKEN_COLUMNS, assertClientColumns, listConnections, readConnections } from "./repo";
 
@@ -131,7 +142,7 @@ function queryResolving(settled: { data: unknown; error: unknown }) {
 }
 
 function clientReturning(settled: { data: unknown; error: unknown }) {
-  supabaseMock.createClient.mockResolvedValue({ from: vi.fn(() => queryResolving(settled)) });
+  supabaseMock.createClient.mockReturnValue({ from: vi.fn(() => queryResolving(settled)) });
 }
 
 const BUSINESS = "11111111-1111-4111-8111-111111111111";
@@ -175,8 +186,18 @@ describe("readConnections distinguishes a failed read from an empty one", () => 
     // Not equivalent to the branch above, and the difference is a real screen:
     // `loadIntegrationView` calls `listConnections` with nothing above it to
     // catch, so this is the only thing keeping a thrown createClient off the
-    // /business/settings render.
-    supabaseMock.createClient.mockRejectedValue(new Error("no cookie store in this scope"));
+    // /admin/meta render.
+    supabaseMock.createClient.mockImplementation(() => {
+      throw new Error("the client factory blew up");
+    });
+
+    await expect(readConnections(BUSINESS)).resolves.toEqual({ ok: false });
+  });
+
+  it("CRITICAL: no service-role key is ok:false, not 'nothing connected'", async () => {
+    // createServiceRoleClient answers null when the key is unset. That is "we
+    // could not ask", and it must not render as an invitation to connect.
+    supabaseMock.createClient.mockReturnValue(null);
 
     await expect(readConnections(BUSINESS)).resolves.toEqual({ ok: false });
   });
@@ -215,7 +236,7 @@ describe("readConnections distinguishes a failed read from an empty one", () => 
     // `assertClientColumns` alone: this asserts the select string the function
     // builds, not the list a test hands it.
     const builder = queryResolving({ data: [], error: null });
-    supabaseMock.createClient.mockResolvedValue({ from: vi.fn(() => builder) });
+    supabaseMock.createClient.mockReturnValue({ from: vi.fn(() => builder) });
 
     await readConnections(BUSINESS);
 

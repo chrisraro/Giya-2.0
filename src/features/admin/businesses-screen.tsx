@@ -63,6 +63,13 @@ function BusinessCard({
             {item.cityName === null ? "" : ` · ${item.cityName}`}
             {` · giya.ph/b/${item.slug}`}
           </p>
+          {/* Meta is admin-console only (doc 42, 2026-12-10): this is the way in. */}
+          <Link
+            href={`/admin/meta?business=${item.businessId}`}
+            className="text-label-l font-semibold text-primary hover:underline"
+          >
+            Facebook
+          </Link>
         </div>
         <span
           className={cn(

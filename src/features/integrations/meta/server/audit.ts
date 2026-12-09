@@ -29,12 +29,15 @@ import type { Json } from "@/lib/supabase/types";
 // ask. The row names the Page and Meta's post id, both of which are already
 // public in the post's own URL.
 //
-// ACTOR KIND. Owner/manager actions are 'user', not 'admin': 0022's
-// `audit_logs_admin_reason_required` makes a reason mandatory for 'admin'
-// only, and demanding one for a merchant pressing Connect in their own portal
-// would push callers into writing filler text, which devalues the field on the
-// rows where it matters. The webhook writes 'system', which is what doc 25
-// reserves for a worker-initiated change with no human behind it.
+// ACTOR KIND. Since 2026-12-10 the integration is admin-console only (doc 42's
+// amendment), so every human action here is 'admin', and 0022's
+// `audit_logs_admin_reason_required` then refuses a blank reason. Connect and
+// publish have no reason field to type into, so they record the standing one
+// below: it is true (the admin is acting for the business because the Meta app
+// is unpublished) and it is what lets a later reader tell these rows from a
+// merchant's own. A typed disconnect reason wins over it. The webhook writes
+// 'system', which is what doc 25 reserves for a worker-initiated change with
+// no human behind it.
 //
 // WHAT IS RECORDED, AND WHAT IS NOT. `before`/`after` carry the status, the
 // external account id and the granted scopes. THEY NEVER CARRY A TOKEN, in
@@ -44,6 +47,10 @@ import type { Json } from "@/lib/supabase/types";
 // id is fine: it is in every public Page URL.
 
 const AUDIT_ENTITY_TYPE = "integration_connection";
+
+/** The reason on an admin row when the admin typed none. Never blank: 0022. */
+export const ADMIN_ON_BEHALF_REASON =
+  "Managed from the Giya admin console on the business's behalf";
 
 export const AUDIT_ACTIONS = {
   connected: "integration.connected",
@@ -61,7 +68,7 @@ export interface ConnectionAuditInput {
   readonly connectionId: string;
   /** `profiles.id`, or null for a system actor (the webhook). */
   readonly actorId: string | null;
-  readonly actorKind: "user" | "system";
+  readonly actorKind: "admin" | "system";
   /** The role held AT THE TIME, denormalized per 0022's column comment. */
   readonly actorRole: string | null;
   // `Json`, matching the column, so a value that cannot survive a round trip

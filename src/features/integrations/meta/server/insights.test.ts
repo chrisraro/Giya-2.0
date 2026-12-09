@@ -389,7 +389,7 @@ describe("EMPTY IS NOT FAILED", () => {
 
 describe("insights never take down the page they sit on (doc 42)", () => {
   it("CRITICAL: a FAILED connection read is read_failed, never not_connected", async () => {
-    // `not_connected` renders "Connect a Facebook Page in Settings to see your
+    // `not_connected` renders "Connect a Facebook Page above to see your
     // audience and engagement figures". During a database wobble that tells a
     // merchant whose Page is connected and working to go and connect one.
     // Empty and failed are different facts here too, one layer above the tile.

@@ -4,37 +4,52 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
-import { guardReadFailure } from "@/lib/actions/read-failure";
-import { BUSINESS_SETTINGS_ROLES } from "@/features/businesses/settings/roles";
+import { canActOnLadder, resolveAdminContext, type AdminContext } from "@/features/admin/access";
 
-import { BUSINESS_MARKETING_ROLES } from "./roles";
 import { publishCampaignToMeta } from "./server/publishing";
 import * as service from "./server/service";
 import type { ActionResult } from "./types";
 
-// The three server actions behind the settings card. Each one resolves the
-// caller's tenancy from `business_staff` under their OWN session first: no
-// business id is ever accepted from the client, so there is nothing here for a
-// forged form field to point at.
+// =============================================================================
+// The four server actions behind /admin/meta. ADMIN CONSOLE ONLY.
+// =============================================================================
 //
-// doc 01's matrix and doc 42 agree on the audience - owner and manager - and
-// BUSINESS_SETTINGS_ROLES is reused rather than redeclared so the settings
-// screen and its integrations card cannot drift apart.
+// Doc 42's 2026-12-10 amendment: the Meta app is unpublished (development
+// mode), so Facebook only lets people with a role on the Meta app complete its
+// consent dialog. That is a Giya admin, never a merchant, so the merchant
+// portal no longer offers any of this and every action here gates on
+// `platform_admins` by table truth (access.ts). `support` is read-only
+// everywhere (doc 01), so the ladder predicate is reused.
+//
+// THE BUSINESS ID COMES FROM THE PAYLOAD, and that is correct here and nowhere
+// else: an admin is platform-wide, so there is no "own business" to resolve.
+// It is the gate above, not a tenancy predicate, that stops a merchant from
+// naming somebody else's business. A business id that does not exist finds no
+// connection and fails the connection row's foreign key.
 
-const SETTINGS_PATH = "/business/settings";
+const ADMIN_META_PATH = "/admin/meta";
 
 const NOT_ALLOWED: ActionResult<never> = {
   ok: false,
-  message: "Only an owner or manager can manage connected accounts.",
+  message: "Only a Giya admin can manage Facebook connections.",
 };
+
+const NO_BUSINESS: ActionResult<never> = {
+  ok: false,
+  message: "That business could not be found.",
+};
+
+async function resolveMetaAdmin(): Promise<AdminContext | null> {
+  const admin = await resolveAdminContext();
+  return admin !== null && canActOnLadder(admin.role) ? admin : null;
+}
 
 /**
  * The public origin this request arrived on, used to build the OAuth
  * redirect_uri.
  *
  * Derived from the request headers rather than from an env var because the
- * value has to match the URL the merchant is actually on: a preview deployment
+ * value has to match the URL the admin is actually on: a preview deployment
  * and production have different origins, and Meta refuses a redirect_uri that
  * is not byte-identical to the one the dialog was opened with.
  *
@@ -52,15 +67,21 @@ async function requestOrigin(): Promise<string> {
   return `${proto}://${host}`;
 }
 
+const startSchema = z.object({ businessId: z.uuid() });
+
 /** Start the connect flow. Returns the consent dialog URL for the client to visit. */
-export async function startMetaConnect(): Promise<ActionResult<{ authorizeUrl: string }>> {
-  const context = await guardReadFailure("integrations/meta", () => resolveStaffContext(BUSINESS_SETTINGS_ROLES));
-  if (context !== null && "ok" in context) return context;
-  if (context === null) return NOT_ALLOWED;
+export async function startMetaConnect(
+  input: unknown,
+): Promise<ActionResult<{ authorizeUrl: string }>> {
+  const admin = await resolveMetaAdmin();
+  if (admin === null) return NOT_ALLOWED;
+
+  const parsed = startSchema.safeParse(input);
+  if (!parsed.success) return NO_BUSINESS;
 
   const result = await service.startConnect({
-    businessId: context.businessId,
-    userId: context.userId,
+    businessId: parsed.data.businessId,
+    userId: admin.userId,
     origin: await requestOrigin(),
   });
 
@@ -69,6 +90,7 @@ export async function startMetaConnect(): Promise<ActionResult<{ authorizeUrl: s
 }
 
 const connectPagesSchema = z.object({
+  businessId: z.uuid(),
   selectionId: z.string().min(16).max(128),
   // A bounded list. Meta's `/me/accounts` is capped at 100 by the client, and
   // an unbounded array here would be an unbounded number of upserts and audit
@@ -76,13 +98,12 @@ const connectPagesSchema = z.object({
   pageIds: z.array(z.string().min(1).max(64)).min(1).max(100),
 });
 
-/** Confirm the merchant's Page choice, writing one connection row per Page. */
+/** Confirm the Page choice, writing one connection row per Page. */
 export async function connectMetaPages(
   input: unknown,
 ): Promise<ActionResult<{ connected: number }>> {
-  const context = await guardReadFailure("integrations/meta", () => resolveStaffContext(BUSINESS_SETTINGS_ROLES));
-  if (context !== null && "ok" in context) return context;
-  if (context === null) return NOT_ALLOWED;
+  const admin = await resolveMetaAdmin();
+  if (admin === null) return NOT_ALLOWED;
 
   const parsed = connectPagesSchema.safeParse(input);
   if (!parsed.success) {
@@ -91,19 +112,20 @@ export async function connectMetaPages(
 
   const result = await service.connectPages({
     selectionId: parsed.data.selectionId,
-    businessId: context.businessId,
-    userId: context.userId,
-    actorRole: context.role,
+    businessId: parsed.data.businessId,
+    userId: admin.userId,
+    actorRole: admin.role,
     pageIds: parsed.data.pageIds,
   });
 
   if (!result.ok) return { ok: false, message: result.message };
 
-  revalidatePath(SETTINGS_PATH);
+  revalidatePath(ADMIN_META_PATH);
   return { ok: true, data: { connected: result.connected } };
 }
 
 const disconnectSchema = z.object({
+  businessId: z.uuid(),
   connectionId: z.uuid(),
   reason: z.string().trim().max(500).optional(),
 });
@@ -111,15 +133,12 @@ const disconnectSchema = z.object({
 /**
  * Disconnect one connection.
  *
- * `reason` is optional: 0022 makes it mandatory only for `actor_kind='admin'`,
- * and this is a merchant acting inside their own tenant (`'user'`). Demanding
- * one would push callers into writing filler text, which devalues the field on
- * the rows where it is a security control.
+ * `reason` stays optional in the form: the service supplies a standing one
+ * when it is blank, because 0022 refuses an admin audit row without a reason.
  */
 export async function disconnectMeta(input: unknown): Promise<ActionResult<null>> {
-  const context = await guardReadFailure("integrations/meta", () => resolveStaffContext(BUSINESS_SETTINGS_ROLES));
-  if (context !== null && "ok" in context) return context;
-  if (context === null) return NOT_ALLOWED;
+  const admin = await resolveMetaAdmin();
+  if (admin === null) return NOT_ALLOWED;
 
   const parsed = disconnectSchema.safeParse(input);
   if (!parsed.success) {
@@ -128,51 +147,43 @@ export async function disconnectMeta(input: unknown): Promise<ActionResult<null>
 
   const result = await service.disconnect({
     connectionId: parsed.data.connectionId,
-    businessId: context.businessId,
-    userId: context.userId,
-    actorRole: context.role,
+    businessId: parsed.data.businessId,
+    userId: admin.userId,
+    actorRole: admin.role,
     reason: parsed.data.reason?.trim() || null,
   });
 
   if (!result.ok) return { ok: false, message: result.message };
 
-  revalidatePath(SETTINGS_PATH);
+  revalidatePath(ADMIN_META_PATH);
   return { ok: true, data: null };
 }
 
-const MARKETING_PATH = "/business/marketing";
-
-const NOT_ALLOWED_TO_PUBLISH: ActionResult<never> = {
-  ok: false,
-  message: "Only an owner, manager or marketing seat can post to a connected Page.",
-};
-
 /**
- * The campaign announcement composer's payload.
+ * The announcement composer's payload.
  *
  * `message` is bounded at 5000: Facebook's own feed limit is around 63k, but
- * nothing a merchant should type into a portal textarea approaches that, and an
- * unbounded string is an unbounded request body from one form post.
+ * nothing typed into a console textarea approaches that, and an unbounded
+ * string is an unbounded request body from one form post.
  *
  * `linkUrl` is validated as a URL and OPTIONAL, and an empty string is
- * normalized away rather than rejected - a merchant who clears the field is not
- * making a mistake, they are posting without a link.
+ * normalized away rather than rejected - clearing the field means posting
+ * without a link.
  */
 const publishSchema = z.object({
+  businessId: z.uuid(),
   connectionId: z.uuid(),
   message: z.string().trim().min(1).max(5000),
   linkUrl: z.union([z.url(), z.literal("")]).optional(),
 });
 
 /**
- * Post a campaign announcement to one connected Facebook Page.
+ * Post an announcement to one of a business's connected Facebook Pages.
  *
  * THE ONLY WRITE THIS PLATFORM MAKES TO A MERCHANT'S META ACCOUNT.
  *
- * The tenancy is resolved from `business_staff` under the caller's own session
- * first, exactly as the three actions above do: no business id is accepted from
- * the client, so a forged `connectionId` has nothing to point at - the repo
- * read pins `business_id` as well as the row id.
+ * A `connectionId` from another business finds nothing: the repo read pins
+ * `business_id` as well as the row id, so the pair has to match.
  *
  * The SCOPE gate is not here. It lives in server/publishing.ts, against what
  * Meta says the token carries, because an action that checked
@@ -182,9 +193,8 @@ const publishSchema = z.object({
 export async function publishMetaCampaign(
   input: unknown,
 ): Promise<ActionResult<{ postId: string }>> {
-  const context = await guardReadFailure("integrations/meta", () => resolveStaffContext(BUSINESS_MARKETING_ROLES));
-  if (context !== null && "ok" in context) return context;
-  if (context === null) return NOT_ALLOWED_TO_PUBLISH;
+  const admin = await resolveMetaAdmin();
+  if (admin === null) return NOT_ALLOWED;
 
   const parsed = publishSchema.safeParse(input);
   if (!parsed.success) {
@@ -192,10 +202,10 @@ export async function publishMetaCampaign(
   }
 
   const result = await publishCampaignToMeta({
-    businessId: context.businessId,
+    businessId: parsed.data.businessId,
     connectionId: parsed.data.connectionId,
-    actorId: context.userId,
-    actorRole: context.role,
+    actorId: admin.userId,
+    actorRole: admin.role,
     message: parsed.data.message,
     // An empty field is "no link", not a link that is empty.
     linkUrl: parsed.data.linkUrl === "" ? undefined : parsed.data.linkUrl,
@@ -207,6 +217,6 @@ export async function publishMetaCampaign(
   // screen is revalidated even on success: a publish that consumed the last of
   // a rate budget, or landed just as a token expired, should not leave a stale
   // "ready" next to it.
-  revalidatePath(MARKETING_PATH);
+  revalidatePath(ADMIN_META_PATH);
   return { ok: true, data: { postId: result.postId } };
 }

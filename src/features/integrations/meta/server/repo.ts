@@ -1,7 +1,6 @@
 import "server-only";
 
 import { encryptToken } from "@/lib/crypto/token-cipher";
-import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 
 import { META_PROVIDER, type ConnectionStatus, type MetaConnectionView } from "../types";
@@ -121,8 +120,16 @@ function toView(row: ConnectionRow): MetaConnectionView {
 }
 
 /**
- * The tenant's live Meta connections, read under the caller's own session,
- * WITH THE READ'S SUCCESS DISTINGUISHABLE FROM AN EMPTY RESULT.
+ * One business's live Meta connections, WITH THE READ'S SUCCESS
+ * DISTINGUISHABLE FROM AN EMPTY RESULT.
+ *
+ * READ WITH THE SERVICE ROLE since 2026-12-10, when the integration became
+ * admin-console only (doc 42's amendment). 0032's select policy admits a
+ * business's own owner and manager, so a platform admin's session reads zero
+ * rows. RLS is therefore NOT the fence on this read: the caller's
+ * `resolveAdminContext` gate is (features/admin/access.ts), exactly as it is
+ * for every other admin surface. Only the non-token columns are named, and
+ * `assertClientColumns` still refuses anything else.
  *
  * Soft-deleted rows are filtered HERE rather than by the RLS policy, for the
  * reason 0032's policy comment gives: a policy predicate on `deleted_at` would
@@ -146,7 +153,11 @@ export async function readConnections(
   let data: ConnectionRow[] | null;
   let error: { message: string } | null;
   try {
-    const supabase = await createClient();
+    const supabase = createServiceRoleClient();
+    if (supabase === null) {
+      console.error("[integrations/meta] no service-role key: connections cannot be read");
+      return { ok: false };
+    }
     ({ data, error } = await supabase
       .from("integration_connections")
       .select(CLIENT_SELECT)
@@ -156,11 +167,11 @@ export async function readConnections(
       .order("created_at", { ascending: true })
       .overrideTypes<ConnectionRow[]>());
   } catch (thrown) {
-    // The layer UNDER the query: no cookie store, no client, a transport that
-    // rejected. `createClient` can throw where the query itself only returns
-    // an error, and both mean the same thing to a caller.
+    // The layer UNDER the query: no client, a transport that rejected. That
+    // can throw where the query itself only returns an error, and both mean
+    // the same thing to a caller.
     console.error(
-      "[integrations/meta] could not open a session to read connections",
+      "[integrations/meta] could not open a client to read connections",
       thrown instanceof Error ? thrown.message : "unknown",
     );
     return { ok: false };
@@ -497,4 +508,30 @@ export async function findConnectionsByExternalAccount(
   }
 
   return (data ?? []).map((row) => ({ id: row.id, businessId: row.business_id }));
+}
+
+/**
+ * The name of the business an admin is managing on /admin/meta, or null when
+ * there is no such business (or it could not be read).
+ *
+ * Service role, for the reason `readConnections` gives: the caller is a
+ * platform admin with no membership in the tenant, and the page's
+ * `resolveAdminContext` gate is the fence. Soft-deleted businesses are gone.
+ */
+export async function readBusinessName(businessId: string): Promise<string | null> {
+  const supabase = createServiceRoleClient();
+  if (supabase === null) return null;
+
+  const { data, error } = await supabase
+    .from("businesses")
+    .select("name")
+    .eq("id", businessId)
+    .is("deleted_at", null)
+    .maybeSingle<{ name: string }>();
+
+  if (error !== null) {
+    console.error("[integrations/meta] could not read the business name", error.message);
+    return null;
+  }
+  return data?.name ?? null;
 }

@@ -48,6 +48,8 @@ import type { MetaPageCapability, MetaPublishView } from "../types";
 // to gate; `PendingButton` owns the tap-state rules.
 
 export interface MetaCampaignComposerProps {
+  /** The business being managed (admin console). The server re-gates. */
+  readonly businessId: string;
   readonly view: MetaPublishView;
 }
 
@@ -68,7 +70,7 @@ function BlockedPage({ page }: { page: MetaPageCapability }) {
   );
 }
 
-export function MetaCampaignComposer({ view }: MetaCampaignComposerProps) {
+export function MetaCampaignComposer({ businessId, view }: MetaCampaignComposerProps) {
   const publishable = view.pages.filter((page) => page.capability === "ready");
   const blocked = view.pages.filter((page) => page.capability !== "ready");
 
@@ -97,7 +99,7 @@ export function MetaCampaignComposer({ view }: MetaCampaignComposerProps) {
     setNotice(null);
     setPublishing(true);
     try {
-      const result = await publishMetaCampaign({ connectionId, message, linkUrl });
+      const result = await publishMetaCampaign({ businessId, connectionId, message, linkUrl });
       if (!result.ok) {
         setError(result.message);
         return;

@@ -9,7 +9,7 @@ import {
 } from "@/lib/integrations/meta";
 
 import { PUBLISH_PAGE_COPY, PUBLISH_SURFACE_COPY } from "../copy";
-import { AUDIT_ACTIONS, recordConnectionChange } from "./audit";
+import { ADMIN_ON_BEHALF_REASON, AUDIT_ACTIONS, recordConnectionChange } from "./audit";
 import { readGrantedScopes } from "./capability";
 import * as repo from "./repo";
 import { withPageToken } from "./tokens";
@@ -69,7 +69,7 @@ const PUBLISH_FAILED_MESSAGE = "That post could not be published. Please try aga
 export async function publishCampaignToMeta(input: {
   readonly businessId: string;
   readonly connectionId: string;
-  /** `profiles.id` of the merchant pressing Publish. Audited, never sent to Meta. */
+  /** `profiles.id` of the admin pressing Publish. Audited, never sent to Meta. */
   readonly actorId: string;
   /** The role held at the time, denormalized onto the audit row per 0022. */
   readonly actorRole: string;
@@ -154,11 +154,11 @@ export async function publishCampaignToMeta(input: {
     businessId: input.businessId,
     connectionId: input.connectionId,
     actorId: input.actorId,
-    actorKind: "user",
+    actorKind: "admin",
     actorRole: input.actorRole,
     before: null,
     after: { external_account_id: connection.externalAccountId, post_id: published.id },
-    reason: null,
+    reason: ADMIN_ON_BEHALF_REASON,
   });
 
   return { ok: true, postId: published.id };

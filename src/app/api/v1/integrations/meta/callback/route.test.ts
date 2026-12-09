@@ -5,6 +5,11 @@
 // BEEN VERIFIED, and the business is taken from the verified state, never from
 // the URL (Meta needs one exact, registrable redirect_uri for every merchant).
 //
+// ADMIN CONSOLE ONLY since 2026-12-10 (doc 42's amendment): the caller is a
+// platform admin, resolved from `platform_admins`, and there is no tenancy
+// re-check because an admin is platform-wide. The state's user binding is what
+// stops one admin's flow from completing in another session.
+//
 // Each refusal below corresponds to a concrete attack, named in
 // src/features/integrations/meta/server/state.ts:
 //
@@ -12,8 +17,6 @@
 //                           walked into a logged-in merchant's browser.
 //   other user's state   -> a state minted by one member completed in another's
 //                           session.
-//   other tenant's state -> a state minted for tenant A completed by a manager
-//                           of tenant B.
 //   replay               -> the same callback URL fetched twice.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,11 +30,12 @@ const USER = "aaaaaaaa-1111-4111-8111-111111111111";
 const REDIRECT = "https://giya.ph/api/v1/integrations/meta/callback";
 
 const staff = vi.hoisted(() => ({ context: null as unknown, throws: false }));
-vi.mock("@/features/businesses/server/resolve-owner-business", () => ({
-  resolveStaffContext: async () => {
-    if (staff.throws) throw new Error("readMembership: read failed");
+vi.mock("@/features/admin/access", () => ({
+  resolveAdminContext: async () => {
+    if (staff.throws) throw new Error("admin row: read failed");
     return staff.context;
   },
+  canActOnLadder: (role: string) => role === "super_admin" || role === "admin",
 }));
 
 const stateMock = vi.hoisted(() => ({ verifyState: vi.fn() }));
@@ -60,14 +64,7 @@ function redirectTarget(response: Response): URL {
 
 beforeEach(() => {
   staff.throws = false;
-  staff.context = {
-    userId: USER,
-    businessId: BUSINESS,
-    businessName: "Kape Cebu",
-    businessSlug: "kape-cebu",
-    businessStatus: "active",
-    role: "owner",
-  };
+  staff.context = { userId: USER, displayName: "Ada", role: "admin" };
   stateMock.verifyState
     .mockReset()
     .mockResolvedValue({ ok: true, businessId: BUSINESS, redirectUri: REDIRECT });
@@ -79,7 +76,7 @@ beforeEach(() => {
 });
 
 describe("session and role", () => {
-  it("answers 'unavailable' - not 'denied', not a crash - when the membership read fails", async () => {
+  it("answers 'unavailable' - not 'denied', not a crash - when the admin read fails", async () => {
     staff.throws = true;
 
     const response = await GET(request({ code: "c", state: "s" }));
@@ -88,9 +85,9 @@ describe("session and role", () => {
     expect(serviceMock.completeCallback).not.toHaveBeenCalled();
   });
 
-  it("refuses a caller with no session or no owner/manager role, without checking any state", async () => {
-    // resolveStaffContext returns null for both: no session, and a role outside
-    // owner/manager (marketing, staff).
+  it("CRITICAL: refuses a caller who is not a platform admin, without checking any state", async () => {
+    // resolveAdminContext returns null for no session AND for a merchant owner,
+    // who until 2026-12-10 was exactly who this route served.
     staff.context = null;
 
     const response = await GET(request({ code: "c", state: "s" }));
@@ -100,7 +97,19 @@ describe("session and role", () => {
     expect(serviceMock.completeCallback).not.toHaveBeenCalled();
   });
 
-  it("refuses a state minted for a business the caller does not manage", async () => {
+  it("CRITICAL: refuses the read-only support role, without checking any state", async () => {
+    staff.context = { userId: USER, displayName: "S", role: "support" };
+
+    const response = await GET(request({ code: "c", state: "s" }));
+
+    expect(redirectTarget(response).searchParams.get("meta")).toBe("denied");
+    expect(stateMock.verifyState).not.toHaveBeenCalled();
+    expect(serviceMock.completeCallback).not.toHaveBeenCalled();
+  });
+
+  it("completes for whichever business the admin's own state names", async () => {
+    // No tenancy re-check: an admin is platform-wide. The business still comes
+    // from the server-held state, never from the request.
     stateMock.verifyState.mockResolvedValue({
       ok: true,
       businessId: OTHER_BUSINESS,
@@ -109,8 +118,10 @@ describe("session and role", () => {
 
     const response = await GET(request({ code: "c", state: "s" }));
 
-    expect(redirectTarget(response).searchParams.get("meta")).toBe("denied");
-    expect(serviceMock.completeCallback).not.toHaveBeenCalled();
+    expect(serviceMock.completeCallback).toHaveBeenCalledWith(
+      expect.objectContaining({ businessId: OTHER_BUSINESS }),
+    );
+    expect(redirectTarget(response).searchParams.get("business")).toBe(OTHER_BUSINESS);
   });
 
   it("ignores a businessId smuggled into the query string", async () => {
@@ -199,7 +210,8 @@ describe("the happy path", () => {
     const target = redirectTarget(response);
 
     expect(response.status).toBe(303);
-    expect(target.pathname).toBe("/business/settings");
+    expect(target.pathname).toBe("/admin/meta");
+    expect(target.searchParams.get("business")).toBe(BUSINESS);
     expect(target.searchParams.get("meta")).toBe("select");
     expect(target.searchParams.get("sid")).toBe("sel-1234567890123456");
   });
@@ -240,10 +252,11 @@ describe("the unhappy paths", () => {
     expect(response.headers.get("location")).not.toContain("1234");
   });
 
-  it("refuses a verified state with no code", async () => {
+  it("refuses a verified state with no code, and returns to that business's screen", async () => {
     const response = await GET(request({ state: "s" }));
 
     expect(redirectTarget(response).searchParams.get("meta")).toBe("failed");
+    expect(redirectTarget(response).searchParams.get("business")).toBe(BUSINESS);
     expect(serviceMock.completeCallback).not.toHaveBeenCalled();
   });
 

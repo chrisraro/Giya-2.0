@@ -65,6 +65,17 @@ describe("AdminBusinessesScreen", () => {
     expect(screen.getByText("Permits are with the city hall.")).toBeInTheDocument();
   });
 
+  it("links each business to its Facebook screen in the admin console", () => {
+    // The Meta integration is admin-console only (doc 42, 2026-12-10), and this
+    // row is how an admin reaches a given business's Page.
+    render(<AdminBusinessesScreen items={[item()]} now={NOW} canAct={true} />);
+
+    expect(screen.getByRole("link", { name: "Facebook" })).toHaveAttribute(
+      "href",
+      "/admin/meta?business=aaaaaaaa-1111-4111-8111-111111111111",
+    );
+  });
+
   it("ages the wait from the submission, not from registration", () => {
     // Registered 2026-07-20, applied 2026-07-29, "now" is 2026-07-30. They have
     // been waiting one day, not ten.

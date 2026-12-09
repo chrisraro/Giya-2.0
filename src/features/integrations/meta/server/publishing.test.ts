@@ -45,6 +45,7 @@ vi.mock("./repo", () => repoMock);
 
 const auditMock = vi.hoisted(() => ({
   recordConnectionChange: vi.fn(),
+  ADMIN_ON_BEHALF_REASON: "Managed from the Giya admin console on the business's behalf",
   AUDIT_ACTIONS: {
     connected: "integration.connected",
     disconnected: "integration.disconnected",
@@ -149,7 +150,7 @@ describe("publishing refuses before it reaches Meta", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toBe(
-      "Connect a Facebook Page in Settings before posting a campaign announcement.",
+      "Connect a Facebook Page above before posting a campaign announcement.",
     );
     expect(metaMock.publishFacebookPost).not.toHaveBeenCalled();
   });
@@ -169,7 +170,7 @@ describe("publishing refuses before it reaches Meta", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toBe(
-      "The access we were given has ended. Reconnect this Page in Settings before posting.",
+      "The access we were given has ended. Reconnect this Page above before posting.",
     );
     expect(metaMock.publishFacebookPost).not.toHaveBeenCalled();
   });
@@ -300,7 +301,7 @@ describe("publishing never leaks a provider message or a token", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toBe(
-      "The access we were given has ended. Reconnect this Page in Settings before posting.",
+      "The access we were given has ended. Reconnect this Page above before posting.",
     );
   });
 });
@@ -316,9 +317,11 @@ describe("publishing is audited, without the post's credential", () => {
       businessId: BUSINESS,
       connectionId: CONNECTION,
       actorId: ACTOR,
-      actorKind: "user",
+      // Admin console only since 2026-12-10; 0022 then demands a reason.
+      actorKind: "admin",
       actorRole: "owner",
     });
+    expect(String(row.reason).trim()).not.toBe("");
     expect(JSON.stringify(row)).not.toContain("EAAGlive-page-token");
   });
 

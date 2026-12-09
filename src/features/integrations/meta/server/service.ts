@@ -13,7 +13,7 @@ import {
 } from "@/lib/integrations/meta";
 
 import type { MetaIntegrationView } from "../types";
-import { AUDIT_ACTIONS, recordConnectionChange } from "./audit";
+import { ADMIN_ON_BEHALF_REASON, AUDIT_ACTIONS, recordConnectionChange } from "./audit";
 import * as repo from "./repo";
 import { consumeSelection, peekSelectablePages, storePendingSelection } from "./selection";
 // `verifyState` is deliberately NOT imported here. The state check belongs to
@@ -25,7 +25,7 @@ import { issueState } from "./state";
 // The connect / select / disconnect flow, per doc 42's "Connect flow" bullet.
 // =============================================================================
 //
-//   1. startConnect     owner/manager presses Connect. Mints a state nonce,
+//   1. startConnect     a Giya admin presses Connect. Mints a state nonce,
 //                       returns the consent dialog URL.
 //   2. completeCallback the callback route, AFTER state verification. Exchanges
 //                       the code, upgrades to a long-lived token, lists Pages,
@@ -268,7 +268,7 @@ export async function connectPages(input: {
       businessId: input.businessId,
       connectionId: stored.data.id,
       actorId: input.userId,
-      actorKind: "user",
+      actorKind: "admin",
       actorRole: input.actorRole,
       before: null,
       // Page id and name only. NO TOKEN, in any form: 0022 grants before/after
@@ -279,7 +279,7 @@ export async function connectPages(input: {
         external_account_name: page.name,
         scopes: [...selection.grantedScopes],
       },
-      reason: null,
+      reason: ADMIN_ON_BEHALF_REASON,
     });
   }
 
@@ -347,11 +347,11 @@ export async function disconnect(input: {
     businessId: input.businessId,
     connectionId: input.connectionId,
     actorId: input.userId,
-    actorKind: "user",
+    actorKind: "admin",
     actorRole: input.actorRole,
     before: { status: row.status, external_account_id: row.externalAccountId },
     after: { status: "revoked", deleted: true, revoked_at_provider: revokedAtProvider },
-    reason: input.reason,
+    reason: input.reason ?? ADMIN_ON_BEHALF_REASON,
   });
 
   return { ok: true, revokedAtProvider };

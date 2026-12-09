@@ -81,14 +81,14 @@ describe("the deployment-wide states each get their own sentence", () => {
 
     expect(
       screen.getByText(
-        "Connect a Facebook Page in Settings to see your audience and engagement figures.",
+        "Connect a Facebook Page above to see your audience and engagement figures.",
       ),
     ).toBeInTheDocument();
   });
 
   it("CRITICAL: a failed read says the problem is ours, not that nothing is connected", () => {
     // The seventh degraded state. `not_connected` offers "Connect a Facebook
-    // Page in Settings", and during a database wobble that is a remedy which
+    // Page above", and during a database wobble that is a remedy which
     // does nothing, aimed at a merchant whose Page is connected and fine.
     render(<MetaInsightsPanel view={view({ state: "read_failed", pages: [] })} />);
 
@@ -98,7 +98,7 @@ describe("the deployment-wide states each get their own sentence", () => {
       ),
     ).toBeInTheDocument();
     // The wrong instruction must not appear.
-    expect(screen.queryByText(/Connect a Facebook Page in Settings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connect a Facebook Page above/)).not.toBeInTheDocument();
   });
 
   it("CRITICAL: keeps its heading in every state, including the degraded ones", () => {
@@ -165,7 +165,7 @@ describe("the per-Page states each get their own sentence", () => {
 
     expect(
       screen.getByText(
-        "The access we were given has ended. Reconnect this Page in Settings to bring these figures back.",
+        "The access we were given has ended. Reconnect this Page above to bring these figures back.",
       ),
     ).toBeInTheDocument();
   });

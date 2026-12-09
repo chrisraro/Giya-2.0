@@ -102,7 +102,7 @@ export type ActionResult<T> =
  *
  * It used to be. A failed `listConnections` was caught into an empty array and
  * came out the far end as `not_connected`, whose copy is "Connect a Facebook
- * Page in Settings...". So during a PostgREST wobble a merchant with a working,
+ * Page above...". So during a PostgREST wobble a merchant with a working,
  * connected Page was told to go and connect one: a remedy that does nothing,
  * for a problem they do not have, about a connection that is fine.
  *
