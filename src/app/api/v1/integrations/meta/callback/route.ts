@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
-import { BUSINESS_SETTINGS_ROLES } from "@/features/businesses/settings/roles";
+import { canActOnLadder, resolveAdminContext } from "@/features/admin/access";
 import { completeCallback } from "@/features/integrations/meta/server/service";
 import { verifyState } from "@/features/integrations/meta/server/state";
 
@@ -29,14 +28,17 @@ import { verifyState } from "@/features/integrations/meta/server/state";
 //
 //   1. session + role     -> no session, no flow: a callback is a GET an
 //                            attacker can make a browser issue, and the state
-//                            must be bound to a "who". Owner/manager only.
+//                            must be bound to a "who". PLATFORM ADMINS ONLY
+//                            (admin or super_admin) since 2026-12-10: the Meta
+//                            app is unpublished, so only someone with a role on
+//                            it can finish the dialog, and that is never a
+//                            merchant. Doc 42's amendment.
 //   2. VERIFY THE STATE   -> before the code is looked at, let alone exchanged.
 //                            Single-use (atomic GETDEL), bound to the user who
 //                            started the flow. See state.ts for the attacks.
-//   3. tenancy            -> the business the state was minted for must be the
-//                            caller's own managed business. Re-checked here
-//                            because membership can change inside the 10-minute
-//                            window.
+//   3. the business       -> read from the verified state. There is no tenancy
+//                            re-check: an admin is platform-wide, and the
+//                            admin row was just re-read from the table.
 //   4. exchange the code  -> only now, and only server-side.
 //
 // -----------------------------------------------------------------------------
@@ -44,22 +46,23 @@ import { verifyState } from "@/features/integrations/meta/server/state";
 // -----------------------------------------------------------------------------
 //
 // The caller is a BROWSER FOLLOWING A REDIRECT FROM FACEBOOK and the answer must
-// be another redirect back to settings; doc 13's JSON envelope means nothing to
+// be another redirect back to the console; doc 13's JSON envelope means nothing to
 // a browser navigation. What is NOT skipped is the discipline: session, state,
 // tenancy, and nothing about a failure in the response.
 //
 // -----------------------------------------------------------------------------
-// WHAT THE MERCHANT SEES WHEN SOMETHING GOES WRONG
+// WHAT THE ADMIN SEES WHEN SOMETHING GOES WRONG
 // -----------------------------------------------------------------------------
 //
-// A redirect to /business/settings carrying a COARSE outcome and nothing else.
+// A redirect to /admin/meta carrying a COARSE outcome and nothing else (plus
+// `business`, once the state has told us which one, so they land back on it).
 // "State unknown" and "state for another user" are different facts about our
 // storage; telling a prober which applies turns a closed door into an oracle
 // (src/lib/queue/verify.ts rule 4). The precise reason goes to the server log.
 // Neither the code nor any token is ever logged.
 
-/** Where the merchant lands afterwards, with the outcome as a query flag. */
-const SETTINGS_PATH = "/business/settings";
+/** Where the admin lands afterwards, with the outcome as a query flag. */
+const ADMIN_META_PATH = "/admin/meta";
 
 type Outcome =
   | "cancelled"
@@ -71,7 +74,7 @@ type Outcome =
   | "not_configured";
 
 function back(request: NextRequest, params: Record<string, string>): NextResponse {
-  const url = new URL(SETTINGS_PATH, request.nextUrl.origin);
+  const url = new URL(ADMIN_META_PATH, request.nextUrl.origin);
   for (const [key, value] of Object.entries(params)) {
     url.searchParams.set(key, value);
   }
@@ -81,28 +84,33 @@ function back(request: NextRequest, params: Record<string, string>): NextRespons
   return NextResponse.redirect(url, 303);
 }
 
-function fail(request: NextRequest, outcome: Outcome, logReason: string): NextResponse {
-  // The REASON stays here. The merchant gets the coarse outcome.
+function fail(
+  request: NextRequest,
+  outcome: Outcome,
+  logReason: string,
+  businessId?: string,
+): NextResponse {
+  // The REASON stays here. The admin gets the coarse outcome.
   console.warn(`[integrations/meta/callback] ${logReason}`);
-  return back(request, { meta: outcome });
+  return back(request, businessId === undefined ? { meta: outcome } : { business: businessId, meta: outcome });
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   // --- 1. session and role ------------------------------------------------
-  // resolveStaffContext reads the caller's membership under their OWN session
-  // and returns null for no session, no active membership, or a role outside
-  // the owner/manager pair.
-  let staff: Awaited<ReturnType<typeof resolveStaffContext>>;
+  // resolveAdminContext reads the caller's `platform_admins` row under their
+  // OWN session and returns null for no session, no row, or a deactivated row.
+  // `support` is read-only everywhere (doc 01), so it is refused here too.
+  let staff: Awaited<ReturnType<typeof resolveAdminContext>>;
   try {
-    staff = await resolveStaffContext(BUSINESS_SETTINGS_ROLES);
+    staff = await resolveAdminContext();
   } catch (error: unknown) {
-    // A failed membership read is not "denied": the merchant did nothing wrong
-    // and should be told to retry. Nothing is exchanged either way.
-    console.error("[integrations/meta/callback] membership read failed", error);
+    // A failed read is not "denied": the admin did nothing wrong and should be
+    // told to retry. Nothing is exchanged either way.
+    console.error("[integrations/meta/callback] admin read failed", error);
     return back(request, { meta: "unavailable" });
   }
-  if (staff === null) {
-    return fail(request, "denied", "callback from a caller who cannot manage a business");
+  if (staff === null || !canActOnLadder(staff.role)) {
+    return fail(request, "denied", "callback from a caller who is not a platform admin");
   }
 
   const query = request.nextUrl.searchParams;
@@ -123,18 +131,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return fail(request, "rejected", `state rejected: ${state.reason}`);
   }
 
-  // --- 3. tenancy, from the state -----------------------------------------
-  // The business comes from what WE stored; it must still be the caller's own.
+  // --- 3. the business, from the state ------------------------------------
+  // The business comes from what WE stored when this admin pressed Connect.
   const businessId = state.businessId;
-  if (staff.businessId !== businessId) {
-    return fail(request, "denied", `state for ${businessId} completed by a non-manager of it`);
-  }
 
   const code = query.get("code");
   if (code === null || code.length === 0) {
     // A verified state with no code is a malformed callback, not an attack -
     // but there is nothing to exchange either way.
-    return fail(request, "failed", `callback for ${businessId} carried no code`);
+    return fail(request, "failed", `callback for ${businessId} carried no code`, businessId);
   }
 
   // --- 4. exchange, server-side -------------------------------------------
@@ -152,19 +157,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!result.ok) {
     switch (result.failure) {
       case "no_pages":
-        // Not an error. The merchant signed in with an account that
-        // administers no Page, and the settings screen says exactly that.
-        return back(request, { meta: "no_pages" });
+        // Not an error. The admin signed in with a Facebook account that
+        // administers no Page, and the screen says exactly that.
+        return back(request, { business: businessId, meta: "no_pages" });
       case "unavailable":
-        return fail(request, "unavailable", `Meta was unavailable completing ${businessId}`);
+        return fail(request, "unavailable", `Meta was unavailable completing ${businessId}`, businessId);
       case "not_configured":
-        return fail(request, "not_configured", `callback reached a dormant Meta integration`);
+        return fail(request, "not_configured", `callback reached a dormant Meta integration`, businessId);
       default:
-        return fail(request, "failed", `token exchange failed for ${businessId}`);
+        return fail(request, "failed", `token exchange failed for ${businessId}`, businessId);
     }
   }
 
   // The selection id is opaque and single-use, and it addresses a payload that
   // is encrypted at rest in Redis (selection.ts). No token travels in this URL.
-  return back(request, { meta: "select", sid: result.selectionId });
+  return back(request, { business: businessId, meta: "select", sid: result.selectionId });
 }

@@ -71,6 +71,24 @@ function isAdminTreeSpecifier(importer: string, specifier: string): boolean {
   return false;
 }
 
+// ONE NARROW EXCEPTION (2026-12-10, doc 42's amendment). The Meta integration
+// is admin-console only while the Meta app is unpublished, so its server
+// actions and its OAuth callback must ask "is this caller a platform admin?".
+// They may import THE GATE AND NOTHING ELSE: `access.ts` reads only the
+// caller's own `platform_admins` row, so letting it through exposes none of
+// the cross-tenant readers this fence exists for. The callback cannot move
+// under `src/app/(admin)/` because its URL is registered with Meta as an API
+// path. Exact files, exact specifier: anything else from the tree still fails.
+const GATE_SPECIFIER = "@/features/admin/access";
+const GATE_ONLY_IMPORTERS = [
+  "src/features/integrations/meta/actions.ts",
+  "src/app/api/v1/integrations/meta/callback/route.ts",
+];
+
+function isGateOnlyException(importer: string, specifier: string): boolean {
+  return specifier === GATE_SPECIFIER && GATE_ONLY_IMPORTERS.includes(importer);
+}
+
 function isAllowedImporter(path: string): boolean {
   return (
     path.startsWith("src/features/admin/") ||
@@ -85,9 +103,21 @@ describe("the admin tree stays inside the admin portal", () => {
       specifiers(file.source)
         .filter((specifier) => isAdminTreeSpecifier(file.path, specifier))
         .filter(() => !isAllowedImporter(file.path))
+        .filter((specifier) => !isGateOnlyException(file.path, specifier))
         .map((specifier) => `${file.path} imports ${specifier}`),
     );
     expect(offenders).toEqual([]);
+  });
+
+  it("lets the Meta exception import the gate and nothing else from the tree", () => {
+    for (const path of GATE_ONLY_IMPORTERS) {
+      const file = FILES.find((candidate) => candidate.path === path);
+      expect(file, `${path} must exist`).toBeDefined();
+      const fromTree = specifiers(file?.source ?? "").filter((specifier) =>
+        isAdminTreeSpecifier(path, specifier),
+      );
+      expect(fromTree, path).toEqual([GATE_SPECIFIER]);
+    }
   });
 
   it("is imported by no consumer route, no marketing route and no consumer component", () => {
@@ -129,6 +159,7 @@ describe("the admin tree stays inside the admin portal", () => {
     const leaks = apiRoutes.flatMap((file) =>
       specifiers(file.source)
         .filter((specifier) => isAdminTreeSpecifier(file.path, specifier))
+        .filter((specifier) => !isGateOnlyException(file.path, specifier))
         .map((specifier) => `${file.path} imports ${specifier}`),
     );
     expect(leaks).toEqual([]);

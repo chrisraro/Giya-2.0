@@ -93,7 +93,7 @@ Legend: ✅ allowed · 🟡 allowed with constraint (see note) · ❌ denied. Th
 | Segment (VIP/blacklist) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **Marketing** |
 | Send push/email campaigns | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ |
-| Connect Meta/IG | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Connect Meta/IG (interim: Giya admin console only, see doc 42's 2026-12-10 amendment; this row is the target once the Meta app is published) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Receipts** |
 | Scan/submit receipts | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Manage receipt templates | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |

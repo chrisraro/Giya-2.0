@@ -7,9 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const mocks = vi.hoisted(() => ({ signUp: vi.fn() }));
+const mocks = vi.hoisted(() => ({ signUp: vi.fn(), push: vi.fn() }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/features/identity/actions", () => ({ registerCurrentDevice: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { signUp: mocks.signUp, signInWithOAuth: vi.fn() } }),
@@ -58,5 +58,28 @@ describe("business signup: captcha", () => {
         }),
       ),
     );
+  });
+});
+
+// With email confirmation on, signUp succeeds but returns no session. The page
+// used to push to /business/pending-approval, which the proxy bounces to the
+// consumer /login for a signed-out visitor: the applicant landed on the wrong
+// login with no hint that a confirmation email was waiting.
+describe("business signup: email confirmation pending", () => {
+  it("stays on the page and tells the applicant to confirm their email", async () => {
+    mocks.signUp.mockResolvedValue({ data: { session: null, user: { id: "u-1" } }, error: null });
+
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Solve captcha" }));
+    fillAndSubmit();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(/check your email/i);
+    expect(notice).toHaveTextContent("owner@example.com");
+    expect(notice).toHaveTextContent(/then sign in/i);
+    expect(mocks.push).not.toHaveBeenCalled();
+    // The form is gone, so the same address cannot be submitted twice.
+    expect(screen.queryByRole("button", { name: /submit application/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /sign in/i })).toHaveAttribute("href", "/business/login");
   });
 });

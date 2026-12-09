@@ -24,6 +24,9 @@ export default function BusinessSignupPage() {
   const [formError, setFormError] = React.useState("");
   const [socialError, setSocialError] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
+  // Set once signUp succeeds without a session (email confirmation is on); the
+  // form is then replaced by a "check your email" notice.
+  const [confirmationSentTo, setConfirmationSentTo] = React.useState("");
   // Supabase Auth refuses signUp with no captcha token when captcha is on (same
   // wiring as the login pages). No site key: widget renders nothing.
   const [captchaToken, setCaptchaToken] = React.useState("");
@@ -102,7 +105,11 @@ export default function BusinessSignupPage() {
         }
         router.push("/business/onboarding");
       } else {
-        router.push("/business/pending-approval");
+        // No session means Supabase is waiting on email confirmation. Stay
+        // here and say so: /business/pending-approval needs a session, so the
+        // proxy bounced a just-signed-up applicant to the consumer /login with
+        // no mention of the email they had to open first.
+        setConfirmationSentTo(email);
       }
     } catch (err: unknown) {
       setFormError((err instanceof Error && err.message) || "Failed to create business account.");
@@ -126,6 +133,25 @@ export default function BusinessSignupPage() {
     if (error) {
       setSocialError(`${provider.toUpperCase()} sign-in failed.`);
     }
+  }
+
+  if (confirmationSentTo) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center p-4">
+        <AuthCard title="Check your email">
+          <p role="status" className="text-center text-body-m text-on-surface-variant">
+            Check your email to confirm your address, then sign in. We sent a confirmation link to{" "}
+            <span className="font-medium text-on-surface">{confirmationSentTo}</span>.
+          </p>
+          <Link
+            href="/business/login"
+            className="text-center text-label-l font-medium text-primary hover:underline"
+          >
+            Sign in to your merchant account
+          </Link>
+        </AuthCard>
+      </div>
+    );
   }
 
   return (

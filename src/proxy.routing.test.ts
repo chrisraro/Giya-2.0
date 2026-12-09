@@ -67,6 +67,18 @@ describe("consumer routes that require a session", () => {
     });
   }
 
+  // Regression: `next` used to be the pathname alone, so a signed-out tap on a
+  // shop's "Scan receipt" (/scan?business=...) came back from login to the bare
+  // chooser with the shop forgotten.
+  it("keeps the query string in next, so the shop survives the login round trip", async () => {
+    session(null);
+    const response = await proxy(request("/scan?business=biz-1&from=shop"));
+
+    const url = new URL(response.headers.get("location") as string);
+    expect(url.pathname).toBe("/login");
+    expect(url.searchParams.get("next")).toBe("/scan?business=biz-1&from=shop");
+  });
+
   it("lets a signed-in consumer through", async () => {
     session(SIGNED_IN);
     const response = await proxy(request("/wallet"));

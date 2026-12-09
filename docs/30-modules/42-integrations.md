@@ -29,6 +29,20 @@ Same model as Google (Supabase Auth provider). Note: this is **login only** — 
 
 ## Meta Business OAuth — business connects FB Page / IG [V1]
 
+#### Amendment 2026-12-10: admin console only until the Meta app is published
+
+**This overrides every "owner/manager" and "portal settings" statement in this section until it is removed.**
+
+- **Why.** Giya's Meta app is unpublished (development mode). Facebook lets only people with a role on the Meta app (admin, developer, tester) complete its consent dialog, so a merchant pressing Connect is refused by Facebook. Publishing is blocked on App Review and is not resolved.
+- **What is built.** The whole integration (connect, Page picker, disconnect, insights tiles, announcement composer) lives on **`/admin/meta?business=<id>`** in the admin console, reached from a business's row on `/admin/businesses`. A Giya admin who has a role on the Meta app **and** on the business's Facebook Page connects that Page on the business's behalf.
+- **Who.** `admin` and `super_admin` (table truth, `platform_admins`). `support` is read-only: it sees the figures and no controls. Merchant roles have no access: `/business/settings` has no Facebook card and `/business/marketing` shows a notice that the Giya team handles Facebook for now.
+- **Enforcement.** All four server actions and the OAuth callback gate on `resolveAdminContext` + `canActOnLadder`. The business id comes from the admin's request (actions) or the verified `state` (callback); there is no tenancy re-check because an admin is platform-wide. Connection rows are read with the service role, because 0032's select policy admits only the business's own owner and manager.
+- **Audit.** Every human action is `actor_kind = 'admin'`. 0022 requires a reason on such rows: connect and publish record the standing reason "Managed from the Giya admin console on the business's behalf"; a typed disconnect reason replaces it.
+- **Unchanged.** The static redirect URI, the state and selection stores, token encryption, refresh-on-read, the deauthorize webhook, and the public Page Plugin embed on `/b/[slug]`.
+- **Known limit of development mode.** Meta may show posts published through an unpublished app only to people with a role on that app. Verify with a real post before relying on the composer for public announcements.
+- **Planned next (not built).** Ads and conversion reporting for verified restaurants' Facebook posts, run from the admin console. That needs the Marketing API (`ads_read` at minimum) and its own design.
+- **Exit.** When App Review passes: restore the card on `/business/settings` and the panels on `/business/marketing`, gate the actions on `business_staff` again, and switch the audit rows back to `actor_kind = 'user'`.
+
 - **Purpose:** a business links its Facebook Page / Instagram account. V1 enables **page insights read** (audience/engagement tiles in `32-business-portal.md` analytics) and **Facebook Page announcement posting** from the marketing screen (see the scope amendment below); **Instagram content publishing stays [SCALE]** (`../00-product/02-roadmap.md` Phase 3 marketing).
 - **Auth model:** Meta Business Login (OAuth), scopes at V1: `pages_show_list`, `pages_read_engagement`, `read_insights`, `instagram_basic`, **`pages_manage_posts`** (`instagram_content_publish` remains deferred to [SCALE]). Short-lived user token exchanged server-side for a **long-lived token (~60d)** and page tokens.
 

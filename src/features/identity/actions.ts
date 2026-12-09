@@ -90,6 +90,13 @@ function infrastructureFailure(scope: string, error: unknown, copy: string): str
  * the action still succeeds, matching doc 30's tolerant-write semantics),
  * then updates the caller's `consumers` row and stamps
  * `profiles.onboarded_at`.
+ *
+ * FIRST RUN ONLY. A profile whose `onboarded_at` is already set is left
+ * exactly as it is. An existing account can land on the wizard again - Google
+ * on /signup carries `next=/onboarding` and auth/callback follows it without
+ * asking whether the account is new - and the wizard starts blank, so writing
+ * its answers would put `city_id: null` over a saved city and reset the push
+ * choice. /profile/edit and /profile/settings are where those change.
  */
 export async function completeConsumerOnboarding({
   cityName,
@@ -106,6 +113,22 @@ export async function completeConsumerOnboarding({
 
   if (!user) {
     return NOT_SIGNED_IN;
+  }
+
+  const { data: profile, error: profileReadError } = await supabase
+    .from("profiles")
+    .select("onboarded_at")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  // Unknown is not "new": if the stamp cannot be read, writing anyway is the
+  // overwrite this guard exists to prevent. The wizard stays put and retries.
+  if (profileReadError) {
+    return { ok: false, message: profileReadError.message };
+  }
+
+  if (profile?.onboarded_at) {
+    return { ok: true };
   }
 
   let cityId: string | null = null;

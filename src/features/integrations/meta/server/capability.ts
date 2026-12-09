@@ -212,7 +212,7 @@ export async function resolveConnections(businessId: string): Promise<{
   // `readConnections`, NOT `listConnections`. The flattened version cannot tell
   // "we asked and there are none" from "we could not ask", and collapsing those
   // two makes this function answer `not_connected` during a database wobble -
-  // which renders "Connect a Facebook Page in Settings" at a merchant whose
+  // which renders "Connect a Facebook Page above" at a merchant whose
   // Page is connected and working. That is the empty-versus-failed defect one
   // layer above the tile where this feature already refuses to make it.
   let result: Awaited<ReturnType<typeof repo.readConnections>>;

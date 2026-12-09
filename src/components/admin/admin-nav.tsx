@@ -34,6 +34,9 @@ const NAV_ITEMS = [
   { href: "/admin/businesses", label: "Businesses", icon: "storefront", exact: false },
   { href: "/admin/fraud", label: "Fraud", icon: "gpp_maybe", exact: false },
   { href: "/admin/receipts", label: "Receipts", icon: "receipt_long", exact: false },
+  // The Meta integration lives here and nowhere else (doc 42, 2026-12-10): the
+  // Meta app is unpublished, so only a Giya admin can complete its dialog.
+  { href: "/admin/meta", label: "Facebook", icon: "campaign", exact: false },
   // Doc 31 §5 [V1]: `/admin/monitoring/{ocr,ai,queues,duplicates}`. Only
   // `queues` exists so far - the sibling monitoring screens land with their
   // own slices, same rule `src/lib/queue/queues.ts` states for unbuilt

@@ -174,13 +174,48 @@ describe("repo child-visibility cascade", () => {
     expect(table("product_addons").update).toHaveBeenCalledWith({ is_available: false });
   });
 
-  it("setProductStatus('active') does NOT re-enable children automatically", async () => {
-    table("products").__result = { data: { id: "prod-1", status: "active" }, error: null };
+  // Hiding cascades is_available=false onto the children; nothing in the app
+  // can flip a single variant/add-on back, so without a restore here an
+  // un-hidden product came back on the public menu with no sizes or add-ons.
+  it("setProductStatus('active') restores the children the hide cascade switched off", async () => {
+    table("products").__result = { data: { id: "prod-1", status: "active", deleted_at: null }, error: null };
+
+    await repo.setProductStatus("biz-1", "prod-1", "active");
+
+    expect(table("product_variants").update).toHaveBeenCalledWith({ is_available: true });
+    expect(table("product_variants").eq).toHaveBeenCalledWith("product_id", "prod-1");
+    expect(table("product_addons").update).toHaveBeenCalledWith({ is_available: true });
+    expect(table("product_addons").eq).toHaveBeenCalledWith("product_id", "prod-1");
+  });
+
+  it("setProductStatus never restores the children of an archived product", async () => {
+    // Archived products stay off the public menu whatever their status, and the
+    // children's public RLS policy only looks at is_available.
+    table("products").__result = { data: { id: "prod-1", status: "active", deleted_at: "then" }, error: null };
 
     await repo.setProductStatus("biz-1", "prod-1", "active");
 
     expect(table("product_variants").update).not.toHaveBeenCalled();
     expect(table("product_addons").update).not.toHaveBeenCalled();
+  });
+
+  it("setProductStatus('active') reports failure when the restore fails", async () => {
+    table("products").__result = { data: { id: "prod-1", status: "active", deleted_at: null }, error: null };
+    table("product_variants").__result = { data: null, error: { message: "db error" } };
+
+    const { data, error } = await repo.setProductStatus("biz-1", "prod-1", "active");
+
+    expect(data).toBeNull();
+    expect(error).not.toBeNull();
+  });
+
+  it("updateProduct restores children when the generic patch moves status off 'hidden'", async () => {
+    table("products").__result = { data: { id: "prod-1", status: "sold_out", deleted_at: null }, error: null };
+
+    await repo.updateProduct("biz-1", "prod-1", { status: "sold_out" });
+
+    expect(table("product_variants").update).toHaveBeenCalledWith({ is_available: true });
+    expect(table("product_addons").update).toHaveBeenCalledWith({ is_available: true });
   });
 
   it("updateProduct cascades too when the generic patch includes status:'hidden'", async () => {
@@ -614,8 +649,8 @@ describe("actions: setProductStatus", () => {
     expect(table("product_variants").update).toHaveBeenCalledWith({ is_available: false });
   });
 
-  it("does not cascade when setting status to sold_out", async () => {
-    table("products").__result = { data: { id: "prod-1", status: "sold_out" }, error: null };
+  it("does not hide children when setting status to sold_out (it is a public status, so they are restored)", async () => {
+    table("products").__result = { data: { id: "prod-1", status: "sold_out", deleted_at: null }, error: null };
 
     const result = await actions.setProductStatus({
       productId: "11111111-1111-4111-8111-111111111111",
@@ -623,7 +658,8 @@ describe("actions: setProductStatus", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(table("product_variants").update).not.toHaveBeenCalled();
+    expect(table("product_variants").update).not.toHaveBeenCalledWith({ is_available: false });
+    expect(table("product_variants").update).toHaveBeenCalledWith({ is_available: true });
   });
 });
 

@@ -49,7 +49,7 @@ beforeEach(() => {
 
 describe("no button when the deployment cannot publish at all", () => {
   it("says so and offers nothing when Meta is not configured here", () => {
-    render(<MetaCampaignComposer view={view({ state: "not_configured", pages: [] })} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view({ state: "not_configured", pages: [] })} />);
 
     expect(
       screen.getByText("Posting to a Facebook Page is not available on this deployment yet."),
@@ -58,7 +58,7 @@ describe("no button when the deployment cannot publish at all", () => {
   });
 
   it("names credential storage separately, because it is a separate fix", () => {
-    render(<MetaCampaignComposer view={view({ state: "storage_unavailable", pages: [] })} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view({ state: "storage_unavailable", pages: [] })} />);
 
     expect(
       screen.getByText(
@@ -69,10 +69,10 @@ describe("no button when the deployment cannot publish at all", () => {
   });
 
   it("points an unconnected merchant at the screen that connects a Page", () => {
-    render(<MetaCampaignComposer view={view({ state: "not_connected", pages: [] })} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view({ state: "not_connected", pages: [] })} />);
 
     expect(
-      screen.getByText("Connect a Facebook Page in Settings before posting a campaign announcement."),
+      screen.getByText("Connect a Facebook Page above before posting a campaign announcement."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", PUBLISH_BUTTON)).not.toBeInTheDocument();
   });
@@ -81,21 +81,21 @@ describe("no button when the deployment cannot publish at all", () => {
     // The seventh state. Telling a merchant to connect a Page they have
     // already connected, because our own query failed, is a wrong instruction
     // dressed as a next step.
-    render(<MetaCampaignComposer view={view({ state: "read_failed", pages: [] })} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view({ state: "read_failed", pages: [] })} />);
 
     expect(
       screen.getByText(
         "We could not load your connected Pages just now. This one is on our side, and nothing about your connection has changed.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Connect a Facebook Page in Settings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connect a Facebook Page above/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", PUBLISH_BUTTON)).not.toBeInTheDocument();
   });
 });
 
 describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
   it("CRITICAL: no publish button when the token lacks pages_manage_posts", async () => {
-    render(<MetaCampaignComposer view={withCapability("scope_missing")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("scope_missing")} />);
 
     expect(screen.queryByRole("button", PUBLISH_BUTTON)).not.toBeInTheDocument();
     // Not a textarea either. A composer with no way to send is an invitation
@@ -104,7 +104,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
   });
 
   it("CRITICAL: says the permission is not approved yet, without blaming the merchant", () => {
-    render(<MetaCampaignComposer view={withCapability("scope_missing")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("scope_missing")} />);
 
     // Full string. The second sentence is the half a paraphrase drops, and it
     // is the half that stops a merchant hunting through their Facebook
@@ -120,7 +120,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
     // While the app is unreviewed, reconnecting yields exactly the same token
     // for anyone who is not an app admin, developer or tester. Offering it as
     // the remedy is a lie with a button attached.
-    render(<MetaCampaignComposer view={withCapability("scope_missing")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("scope_missing")} />);
 
     expect(screen.queryByText(/Reconnect this Page/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /reconnect/i })).not.toBeInTheDocument();
@@ -129,25 +129,25 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
   it("CRITICAL: the button IS there when the token carries the scope", async () => {
     // The pairing case. A component hard-wired to render nothing would satisfy
     // every assertion above while shipping a dead feature.
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
 
     expect(screen.getByRole("button", PUBLISH_BUTTON)).toBeInTheDocument();
     expect(screen.getByLabelText("Announcement")).toBeInTheDocument();
   });
 
   it("offers no button for an expired connection, and names reconnecting as the fix", () => {
-    render(<MetaCampaignComposer view={withCapability("needs_reconnect")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("needs_reconnect")} />);
 
     expect(
       screen.getByText(
-        "The access we were given has ended. Reconnect this Page in Settings before posting.",
+        "The access we were given has ended. Reconnect this Page above before posting.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", PUBLISH_BUTTON)).not.toBeInTheDocument();
   });
 
   it("offers no button when Meta could not be asked, and claims nothing about permissions", () => {
-    render(<MetaCampaignComposer view={withCapability("unavailable")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("unavailable")} />);
 
     expect(
       screen.getByText(
@@ -159,7 +159,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
   });
 
   it("offers no button and no remedy for a credential this build cannot open", () => {
-    render(<MetaCampaignComposer view={withCapability("unreadable")} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={withCapability("unreadable")} />);
 
     expect(
       screen.getByText(
@@ -178,6 +178,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
     // that Kape Manila cannot be posted to.
     render(
       <MetaCampaignComposer
+        businessId="11111111-1111-4111-8111-111111111111"
         view={view({
           pages: [
             { connectionId: "bbbb", pageName: "Kape Manila", capability: "scope_missing" },
@@ -196,6 +197,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
     // actually sent, because the two could diverge.
     render(
       <MetaCampaignComposer
+        businessId="11111111-1111-4111-8111-111111111111"
         view={view({
           pages: [
             { connectionId: "bbbb", pageName: "Kape Manila", capability: "unavailable" },
@@ -220,6 +222,7 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
   it("offers the composer for the Page that CAN publish and explains the one that cannot", () => {
     render(
       <MetaCampaignComposer
+        businessId="11111111-1111-4111-8111-111111111111"
         view={view({
           pages: [
             { connectionId: "aaaa", pageName: "Kape Cebu", capability: "ready" },
@@ -239,12 +242,12 @@ describe("THE SCOPE GATE, on the screen (G2 section 2)", () => {
 
 describe("the composer itself", () => {
   it("cannot be submitted with an empty message", () => {
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
     expect(screen.getByRole("button", PUBLISH_BUTTON)).toBeDisabled();
   });
 
   it("sends the chosen Page, the message and the link to the action", async () => {
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
 
     fireEvent.change(screen.getByLabelText("Announcement"), {
       target: { value: "Double points all weekend." },
@@ -256,6 +259,8 @@ describe("the composer itself", () => {
 
     await waitFor(() => {
       expect(actionsMock.publishMetaCampaign).toHaveBeenCalledWith({
+        // The business the admin is managing travels with every publish.
+        businessId: "11111111-1111-4111-8111-111111111111",
         connectionId: CONNECTION,
         message: "Double points all weekend.",
         linkUrl: "https://giya.ph/b/kape-cebu",
@@ -264,7 +269,7 @@ describe("the composer itself", () => {
   });
 
   it("confirms a successful post and clears the form", async () => {
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
 
     fireEvent.change(screen.getByLabelText("Announcement"), {
       target: { value: "Double points all weekend." },
@@ -284,7 +289,7 @@ describe("the composer itself", () => {
       message:
         "Posting needs a Facebook permission this app has not been approved for yet. Nothing is wrong with your Page or your account.",
     });
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
 
     fireEvent.change(screen.getByLabelText("Announcement"), {
       target: { value: "Double points all weekend." },
@@ -298,12 +303,12 @@ describe("the composer itself", () => {
   });
 
   it("says plainly that nothing is posted without a press", () => {
-    render(<MetaCampaignComposer view={view()} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view()} />);
     expect(screen.getByText(/Giya posts only when you press the button below/)).toBeInTheDocument();
   });
 
   it("hides the composer from a role that cannot post", () => {
-    render(<MetaCampaignComposer view={view({ canManage: false })} />);
+    render(<MetaCampaignComposer businessId="11111111-1111-4111-8111-111111111111" view={view({ canManage: false })} />);
 
     expect(screen.queryByRole("button", PUBLISH_BUTTON)).not.toBeInTheDocument();
     expect(

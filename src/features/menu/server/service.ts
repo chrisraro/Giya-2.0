@@ -97,7 +97,8 @@ export async function archiveProduct(
 // Setting status to 'hidden' is a visibility-changing mutation: repo.
 // setProductStatus cascades is_available=false to the product's variants/
 // addons in that case (see repo.ts). Setting status to 'active'/'sold_out'
-// does not touch children. A failed cascade surfaces as `error` here too.
+// switches them back on (repo.ts restoreChildren). A failed cascade or
+// restore surfaces as `error` here too.
 export async function setProductStatus(
   businessId: string,
   productId: string,

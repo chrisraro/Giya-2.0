@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
 
-import { ReceiptHistoryList } from "@/features/receipts/components/receipt-history-list";
+import {
+  ReceiptHistoryList,
+  receiptFilterStatuses,
+} from "@/features/receipts/components/receipt-history-list";
 import { receiptStatusSchema } from "@/features/receipts/schemas";
 import { listMyReceipts } from "@/features/receipts/server/repo";
 import type { ReceiptStatus } from "@/features/receipts/types";
@@ -67,7 +70,8 @@ export default async function ReceiptsPage({ searchParams }: PageProps) {
     userId: user.id,
     limit: DEFAULT_PAGE_LIMIT,
     cursor: null,
-    status: activeStatus ?? undefined,
+    // The chip, not the raw status: "Processing" also covers `queued`.
+    status: receiptFilterStatuses(activeStatus),
   });
 
   return (

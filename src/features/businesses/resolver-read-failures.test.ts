@@ -29,9 +29,9 @@ const staff = await import("./staff/actions");
 const { submitForReviewAction } = await import("./activation/actions");
 const { uploadVerificationDocument } = await import("./onboarding/actions");
 const customers = await import("@/features/customers/actions");
-const meta = await import("@/features/integrations/meta/actions");
-
-const UUID = "11111111-1111-4111-8111-111111111111";
+// The Meta actions left this table on 2026-12-10: they are admin-console only
+// now and gate on `platform_admins` (features/admin/access.ts), which answers
+// null rather than throwing, so there is no tenancy read here to fail.
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -44,10 +44,6 @@ describe("tenancy resolver read failures stay typed", () => {
     ["submitForReviewAction", () => submitForReviewAction({})],
     ["uploadVerificationDocument", () => uploadVerificationDocument(new FormData())],
     ["changeCustomerSegment", () => customers.changeCustomerSegment({})],
-    ["startMetaConnect", () => meta.startMetaConnect()],
-    ["connectMetaPages", () => meta.connectMetaPages({})],
-    ["disconnectMeta", () => meta.disconnectMeta({ connectionId: UUID })],
-    ["publishMetaCampaign", () => meta.publishMetaCampaign({})],
   ])("%s resolves to { ok: false } with the generic message", async (_name, call) => {
     const result = await call();
 

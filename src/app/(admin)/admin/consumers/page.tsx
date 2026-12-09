@@ -1,10 +1,13 @@
 import { notFound } from "next/navigation";
+import { EmptyState } from "@/components/consumer/empty-state";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { resolveAdminContext } from "@/features/admin/access";
 
 export const dynamic = "force-dynamic";
 
+// Not built yet. This page used to render a hard-coded "Sample Consumer" row
+// with a Suspend button wired to nothing, which an admin would read as real
+// data. Until the screen reads real consumers it says so instead.
 export default async function AdminConsumersPage() {
   const adminCtx = await resolveAdminContext();
   if (!adminCtx) notFound();
@@ -18,41 +21,12 @@ export default async function AdminConsumersPage() {
         </p>
       </header>
 
-      <Card variant="outlined" className="p-6 bg-surface">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-title-m font-bold text-on-surface">Registered Consumers</h2>
-          <Badge className="bg-surface-variant text-on-surface-variant">Active Monitoring</Badge>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-body-s">
-            <thead>
-              <tr className="border-b border-outline-variant text-on-surface-variant">
-                <th className="py-2.5 px-3">Display Name</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">Cooldown Until</th>
-                <th className="py-2.5 px-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-outline-variant/50">
-                <td className="py-3 px-3 font-medium text-on-surface">Sample Consumer</td>
-                <td className="py-3 px-3">
-                  <Badge className="bg-primary-container text-on-primary-container">Active</Badge>
-                </td>
-                <td className="py-3 px-3 text-on-surface-variant">None</td>
-                <td className="py-3 px-3">
-                  <button
-                    type="button"
-                    className="text-label-s text-error hover:underline"
-                  >
-                    Suspend
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <Card variant="outlined" className="bg-surface">
+        <EmptyState
+          icon="construction"
+          title="This screen is not built yet"
+          body="No consumer accounts are listed here yet, and nothing on this page can suspend or change one."
+        />
       </Card>
     </main>
   );

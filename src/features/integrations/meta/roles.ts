@@ -4,22 +4,17 @@ import type { BusinessRole } from "@/features/businesses/server/resolve-owner-bu
 // functions. Same reason as features/businesses/settings/roles.ts.
 
 /**
- * Who may post a campaign announcement to a connected Facebook Page.
+ * The audience of the merchant Marketing screen (doc 32 section 11.1): owner,
+ * manager and marketing.
  *
- * Doc 32 section 11.1 puts the campaign composer in front of owner, manager and
- * marketing, and that is what this list is: the audience for COMPOSING and
- * SENDING a campaign message, which is what publishing to a Page is.
+ * SINCE 2026-12-10 THIS GATES A NOTICE, NOT A CAPABILITY. The Meta integration
+ * is admin-console only while the Meta app is unpublished (doc 42's
+ * amendment), so no merchant role can connect a Page or post to one, and the
+ * server actions gate on `platform_admins` instead of on this list. It is kept
+ * because the composer returns to that screen, for these same three roles,
+ * once App Review passes.
  *
- * IT IS NOT DOC 01'S "Connect Meta/IG" ROW, which is narrower (owner and
- * marketing, manager excluded) and governs a different verb: establishing or
- * removing the OAuth grant. That still lives on /business/settings and this
- * slice does not touch it. The distinction is worth keeping: granting a third
- * party access to a Page is a different decision from using access that has
- * already been granted, and collapsing the two would either lock managers out
- * of routine marketing or hand them the connection controls.
- *
- * `staff` is absent from both lists. A counter seat has no business posting to
- * the shop's Page.
+ * `staff` is absent. A counter seat has no business on the marketing screen.
  */
 export const BUSINESS_MARKETING_ROLES: readonly BusinessRole[] = [
   "owner",

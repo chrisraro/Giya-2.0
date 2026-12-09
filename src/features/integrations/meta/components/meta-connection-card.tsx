@@ -10,8 +10,13 @@ import { connectMetaPages, disconnectMeta, startMetaConnect } from "../actions";
 import { needsReconnect, type MetaConnectionView, type MetaIntegrationView } from "../types";
 
 // =============================================================================
-// The connected-accounts card on /business/settings.
+// The connected-accounts card on /admin/meta. ADMIN CONSOLE ONLY.
 // =============================================================================
+//
+// Moved here from /business/settings on 2026-12-10 (doc 42's amendment): the
+// Meta app is unpublished, so only someone with a role on the Meta app can
+// finish Facebook's dialog, and that is a Giya admin acting for the business
+// named by `businessId`. The copy below is written to that admin.
 //
 // doc 42's V1 scope for this surface is the CONNECTION, not what it produces.
 // The tiles and the campaign composer that consume it live on
@@ -54,6 +59,8 @@ import { needsReconnect, type MetaConnectionView, type MetaIntegrationView } fro
 // with no per-theme overrides in this file.
 
 export interface MetaConnectionCardProps {
+  /** The business being managed. Sent with every action; the server re-gates. */
+  readonly businessId: string;
   readonly view: MetaIntegrationView;
   /** The `?meta=` flag the OAuth callback redirected back with, if any. */
   readonly outcome: string | null;
@@ -72,11 +79,12 @@ const STATUS_COPY: Record<string, { label: string; tone: "ok" | "warn" | "bad" }
 
 const OUTCOME_COPY: Record<string, string> = {
   cancelled: "You cancelled before granting access. Nothing was connected.",
-  denied: "Only an owner or manager can connect an account.",
+  denied: "Only a Giya admin can connect an account.",
   rejected: "That link was no longer valid. Please start again from this page.",
   failed: "We could not complete the connection. Please try again.",
   unavailable: "Facebook is not responding right now. Please try again in a few minutes.",
-  no_pages: "That Facebook account does not manage any Page yet. Create a Page, then try again.",
+  no_pages:
+    "That Facebook account does not manage any Page. Ask the business to add you to their Page, then try again.",
   not_configured: "Connections are not available on this deployment yet.",
 };
 
@@ -168,6 +176,7 @@ function ConnectionRow({
 }
 
 export function MetaConnectionCard({
+  businessId,
   view,
   outcome,
   selectionId,
@@ -193,7 +202,7 @@ export function MetaConnectionCard({
     setNotice(null);
     setStarting(true);
     try {
-      const result = await startMetaConnect();
+      const result = await startMetaConnect({ businessId });
       if (!result.ok) {
         setError(result.message);
         return;
@@ -210,14 +219,14 @@ export function MetaConnectionCard({
     setError(null);
     setConfirming(true);
     try {
-      const result = await connectMetaPages({ selectionId, pageIds: chosen });
+      const result = await connectMetaPages({ businessId, selectionId, pageIds: chosen });
       if (!result.ok) {
         setError(result.message);
         return;
       }
       // The selection is single-use, so the query string must not survive a
       // refresh: reloading a spent `sid` would show an expired picker.
-      window.location.assign("/business/settings");
+      window.location.assign(`/admin/meta?business=${businessId}`);
     } finally {
       setConfirming(false);
     }
@@ -228,7 +237,7 @@ export function MetaConnectionCard({
     setNotice(null);
     setDisconnecting(connectionId);
     try {
-      const result = await disconnectMeta({ connectionId });
+      const result = await disconnectMeta({ businessId, connectionId });
       if (!result.ok) setError(result.message);
     } finally {
       setDisconnecting(null);
@@ -240,8 +249,9 @@ export function MetaConnectionCard({
       <div className="flex flex-col gap-1">
         <h2 className="text-title-m text-on-surface">Facebook and Instagram</h2>
         <p className="text-body-m text-on-surface-variant">
-          Connect your Facebook Page so Giya can read your audience and engagement figures. Giya
-          posts to your Page only when you write an announcement and press Post.
+          Connect this business&apos;s Facebook Page using a Facebook account that has a role on
+          both the Page and the Giya Meta app. Giya posts to the Page only when you write an
+          announcement below and press Post.
         </p>
       </div>
 
@@ -263,8 +273,8 @@ export function MetaConnectionCard({
           <p className="text-body-m text-on-surface">Not available yet</p>
           <p className="text-body-s text-on-surface-variant">
             {view.configured
-              ? "Secure storage for connected accounts is still being set up. This will switch on without any action from you."
-              : "Our Facebook application is still going through review. Connecting will switch on here as soon as it is approved, with nothing for you to install."}
+              ? "Secure storage for connected accounts is not configured: set INTEGRATION_TOKEN_AES_KEY on this deployment."
+              : "The Meta app is not configured: set META_APP_ID and META_APP_SECRET on this deployment."}
           </p>
         </div>
       ) : null}
@@ -343,13 +353,12 @@ export function MetaConnectionCard({
 
       {!unavailable && !view.canManage && view.connections.length === 0 ? (
         <p className="text-body-s text-on-surface-variant">
-          Ask an owner or manager to connect a Page.
+          Ask an admin or super admin to connect a Page.
         </p>
       ) : null}
 
       <p className="text-body-s text-on-surface-variant">
-        Your audience and engagement figures, and the announcement composer, are on the Marketing
-        screen.
+        Audience and engagement figures, and the announcement composer, are below.
       </p>
     </Card>
   );

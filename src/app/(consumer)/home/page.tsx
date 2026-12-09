@@ -137,6 +137,25 @@ export default async function HomePage() {
         </>
       )}
 
+      {/* Always rendered, outside every conditional section: /cards and
+          /discover are not bottom-nav destinations, /cards had no inbound link
+          at all and /discover only two empty-state buttons, so tying these to
+          a section that can be empty or fail would hide both routes again. */}
+      <nav aria-label="More on Giya" className="mt-6 flex items-baseline justify-between gap-3">
+        <Link
+          href="/cards"
+          className="shrink-0 rounded-md3-xs text-label-l text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Stamp cards
+        </Link>
+        <Link
+          href="/discover"
+          className="shrink-0 rounded-md3-xs text-label-l text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          See all shops
+        </Link>
+      </nav>
+
       {/* Nothing at all when the consumer has saved nothing. A heading over an
           empty row would be a section telling them about a feature rather than
           giving them their shops, and /favorites already owns the "here is how

@@ -210,7 +210,11 @@ export interface ListMyReceiptsArgs {
   // exactOptionalPropertyTypes: callers pass a status that may or may not be
   // present, and forcing each of them to build the object conditionally buys
   // nothing here.
-  status?: ReceiptStatus | undefined;
+  //
+  // A list means "any of these": one filter chip can stand for more than one
+  // pipeline state (see receiptFilterStatuses). The public API still passes a
+  // single status, so its `?status=` stays an exact match.
+  status?: ReceiptStatus | readonly ReceiptStatus[] | undefined;
 }
 
 export interface ListMyReceiptsResult {
@@ -242,8 +246,10 @@ export async function listMyReceipts(args: ListMyReceiptsArgs): Promise<ListMyRe
     .order("id", { ascending: false })
     .limit(args.limit + 1);
 
-  if (args.status) {
+  if (typeof args.status === "string") {
     query = query.eq("status", args.status);
+  } else if (args.status) {
+    query = query.in("status", [...args.status]);
   }
 
   if (args.cursor) {

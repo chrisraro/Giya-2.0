@@ -37,7 +37,7 @@ export const INSIGHTS_SURFACE_COPY: Record<Exclude<MetaSurfaceState, "pages">, s
   not_configured: "Audience and engagement figures are not available on this deployment yet.",
   storage_unavailable:
     "Audience and engagement figures are not available yet: secure credential storage is not configured.",
-  not_connected: "Connect a Facebook Page in Settings to see your audience and engagement figures.",
+  not_connected: "Connect a Facebook Page above to see your audience and engagement figures.",
   // NOT the sentence above. That one offers a remedy, and during a failed read
   // the remedy does nothing: the merchant may well have a working connection we
   // simply could not see. Telling them to go and connect one is a wrong
@@ -49,7 +49,7 @@ export const INSIGHTS_SURFACE_COPY: Record<Exclude<MetaSurfaceState, "pages">, s
 /** Fixed prose for one Page's token, on the ANALYTICS surface. */
 export const INSIGHTS_PAGE_COPY: Record<Exclude<MetaConnectionCapability, "ready">, string> = {
   needs_reconnect:
-    "The access we were given has ended. Reconnect this Page in Settings to bring these figures back.",
+    "The access we were given has ended. Reconnect this Page above to bring these figures back.",
   scope_missing:
     "This Page's access does not include permission to read insights, so there are no figures to show.",
   unavailable: "Facebook is not responding right now. These figures will come back on their own.",
@@ -62,7 +62,7 @@ export const PUBLISH_SURFACE_COPY: Record<Exclude<MetaSurfaceState, "pages">, st
   not_configured: "Posting to a Facebook Page is not available on this deployment yet.",
   storage_unavailable:
     "Posting to a Facebook Page is not available yet: secure credential storage is not configured.",
-  not_connected: "Connect a Facebook Page in Settings before posting a campaign announcement.",
+  not_connected: "Connect a Facebook Page above before posting a campaign announcement.",
   read_failed:
     "We could not load your connected Pages just now. This one is on our side, and nothing about your connection has changed.",
 };
@@ -70,7 +70,7 @@ export const PUBLISH_SURFACE_COPY: Record<Exclude<MetaSurfaceState, "pages">, st
 /** Fixed prose for one Page's token, on the PUBLISHING surface. */
 export const PUBLISH_PAGE_COPY: Record<Exclude<MetaConnectionCapability, "ready">, string> = {
   needs_reconnect:
-    "The access we were given has ended. Reconnect this Page in Settings before posting.",
+    "The access we were given has ended. Reconnect this Page above before posting.",
   // THE SENTENCE THIS WHOLE SLICE EXISTS TO GET RIGHT. It says what is true:
   // the permission has not been approved for this app yet. It does not blame
   // the merchant, and it does not send them off to reconnect, because for
