@@ -15,6 +15,7 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   completeConsumerOnboarding: vi.fn(),
+  recordLegalAcceptance: vi.fn(),
   // Stands in for ref_cities. Deliberately includes a city that is NOT one of
   // the six the wizard used to hardcode, so a regression back to a literal
   // list fails here instead of shipping.
@@ -29,6 +30,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/identity/actions", () => ({
   completeConsumerOnboarding: mocks.completeConsumerOnboarding,
+  recordLegalAcceptance: mocks.recordLegalAcceptance,
 }));
 
 // The city step reads ref_cities through the browser client now, so the list
@@ -52,17 +54,100 @@ const OnboardingPage = (await import("./page")).default;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
   mocks.completeConsumerOnboarding.mockResolvedValue({ ok: true });
+  mocks.recordLegalAcceptance.mockResolvedValue({ ok: true });
 });
 
 /** Walks the wizard to its last step by clicking Continue. */
 async function advanceToFinish(): Promise<void> {
-  // Step 0 (welcome) -> 1 (city) -> 2 (interests) -> 3 (notifications).
+  // Step 0 (welcome) -> 1 (city) -> 2 (notifications).
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(await screen.findByRole("radio", { name: /Cebu/ }));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
+
+// The wizard used to have a fourth step, "What do you love?", with eight
+// interest chips. Nothing saved the picks: the completion action takes a city
+// and a push choice, and no table has a column for interests. A question whose
+// answer is thrown away is data collected under a purpose ("we will use these
+// to find your best deals") that was never true - RA 10173's purpose
+// limitation, in miniature. The step is gone rather than wired up.
+describe("the steps", () => {
+  it("CRITICAL: never asks for interests it cannot store", async () => {
+    render(<OnboardingPage />);
+
+    expect(screen.queryByText("What do you love?")).not.toBeInTheDocument();
+    await advanceToFinish();
+
+    // Straight from the city to the last step: nothing in between.
+    expect(screen.getByText("Stay in the loop")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
+    expect(screen.queryByText("What do you love?")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "What you love" })).not.toBeInTheDocument();
+  });
+
+  it("sends exactly the two answers it collects", async () => {
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+
+    await waitFor(() => expect(mocks.completeConsumerOnboarding).toHaveBeenCalledTimes(1));
+    expect(Object.keys(mocks.completeConsumerOnboarding.mock.calls[0]?.[0]).sort()).toEqual([
+      "cityName",
+      "pushEnabled",
+    ]);
+  });
+});
+
+// The sign-up checkbox is ticked before a session exists on two of the three
+// paths (email confirmation, OAuth). This is the first signed-in page a new
+// consumer reaches, so it is where the tick becomes a `user_consents` row.
+describe("recording the terms and privacy acceptance", () => {
+  const KEY = "giya.pending-legal-acceptance";
+
+  it("CRITICAL: writes the record for a tick carried across the OAuth round trip, then drops the marker", async () => {
+    window.sessionStorage.setItem(KEY, JSON.stringify({ terms: 1, privacy: 1, accepted_at: "x" }));
+
+    render(<OnboardingPage />);
+
+    await waitFor(() =>
+      expect(mocks.recordLegalAcceptance).toHaveBeenCalledWith({ confirmedInBrowser: true }),
+    );
+    await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("CRITICAL: claims no tick it did not see", async () => {
+    // No marker: the server decides from what sign-up stamped on the account,
+    // and writes nothing for an account that never met the checkbox.
+    render(<OnboardingPage />);
+
+    await waitFor(() =>
+      expect(mocks.recordLegalAcceptance).toHaveBeenCalledWith({ confirmedInBrowser: false }),
+    );
+  });
+
+  it("keeps the marker when the write fails, so the next visit can try again", async () => {
+    window.sessionStorage.setItem(KEY, JSON.stringify({ terms: 1, privacy: 1, accepted_at: "x" }));
+    mocks.recordLegalAcceptance.mockResolvedValue({ ok: false, message: "nope" });
+
+    render(<OnboardingPage />);
+
+    await waitFor(() => expect(mocks.recordLegalAcceptance).toHaveBeenCalled());
+    expect(window.sessionStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it("never blocks the wizard: a thrown write leaves onboarding usable", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.recordLegalAcceptance.mockRejectedValue(new Error("Failed to fetch"));
+
+    render(<OnboardingPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/home"));
+    consoleError.mockRestore();
+  });
+});
 
 describe("Skip for now", () => {
   it("CRITICAL: stamps completion even with no city chosen, so the gate cannot loop", async () => {
@@ -169,7 +254,7 @@ describe("City step", () => {
     await reachCityStepAndChoose(/Cebu/);
     expect(mocks.cityFetch).toHaveBeenCalledTimes(1);
 
-    // Forward to Interests and back to City: the step unmounts and remounts.
+    // Forward to Notifications and back to City: the step unmounts and remounts.
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await screen.findByRole("radio", { name: /Cebu/ });

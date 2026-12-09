@@ -5,28 +5,46 @@ import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { Stepper } from "@/components/auth/stepper";
 import { OptInSwitch } from "@/components/auth/opt-in-switch";
-import { Chip } from "@/components/ui/chip";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/brand/logo";
-import { completeConsumerOnboarding } from "@/features/identity/actions";
+import { completeConsumerOnboarding, recordLegalAcceptance } from "@/features/identity/actions";
+import { PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY } from "@/features/identity/consents";
 import {
   CityPicker,
   useCityPicker,
   type CityPickerState,
 } from "@/features/identity/components/city-picker";
 
-const STEP_COUNT = 4;
+// Welcome, city, notifications. There was a fourth, "What do you love?", whose
+// picks were never sent anywhere: the completion action takes a city and a push
+// choice, and no table has a column for interests. Asking a question and
+// discarding the answer is collecting data for a purpose that does not exist
+// (RA 10173, purpose limitation), so the step was removed rather than left as
+// decoration. If interests are ever wanted, they arrive with a column and a
+// writer, in that order.
+const STEP_COUNT = 3;
 
-const INTERESTS = [
-  "Milk tea",
-  "Coffee",
-  "Bakery",
-  "Samgyupsal",
-  "Fast food",
-  "Desserts",
-  "Silog",
-  "Ramen",
-];
+/**
+ * Was the sign-up checkbox ticked in this tab? /signup leaves a marker in
+ * sessionStorage before it hands the browser to Google or Facebook, because an
+ * OAuth sign-up has nowhere else to carry it. Guarded: storage can be disabled,
+ * and "no" is the right answer when it cannot be read.
+ */
+function hasPendingLegalAcceptance(): boolean {
+  try {
+    return window.sessionStorage.getItem(PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingLegalAcceptance(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY);
+  } catch {
+    // Nothing to clear if storage is unavailable.
+  }
+}
 
 const VALUE_PROPS: { title: string; body: string; className: string }[] = [
   { title: "Earn", body: "Points on every visit", className: "text-primary" },
@@ -82,35 +100,6 @@ function CityStep({
   );
 }
 
-function InterestsStep({
-  selected,
-  onToggle,
-}: {
-  selected: Set<string>;
-  onToggle: (label: string) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1 text-center">
-        <h2 className="text-headline-s text-on-surface">What do you love?</h2>
-        <p className="text-body-m text-on-surface-variant">
-          Pick a few. We will use these to find your best deals.
-        </p>
-      </div>
-      <div role="group" aria-label="What you love" className="flex flex-wrap justify-center gap-2">
-        {INTERESTS.map((label) => (
-          <Chip
-            key={label}
-            label={label}
-            selected={selected.has(label)}
-            onClick={() => onToggle(label)}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function NotificationsStep({
   checked,
   onChange,
@@ -147,19 +136,39 @@ export default function OnboardingPage() {
   const [step, setStep] = React.useState(0);
   const [direction, setDirection] = React.useState<1 | -1>(1);
   const [city, setCity] = React.useState<string | null>(null);
-  const [interests, setInterests] = React.useState<Set<string>>(new Set());
   const [notifications, setNotifications] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
 
   // Held HERE, not inside the city step, and this component is the reason: the
   // step is mounted only while `step === 1`, so state living inside it is thrown
-  // away every time somebody moves to Interests and back. The ref_cities read
+  // away every time somebody moves to the next step and back. The ref_cities read
   // would repeat, the list would flash its empty state on the way back, and the
   // typed search would be gone.
   const cityPicker = useCityPicker();
 
   const canContinue = step !== 1 || city !== null;
+
+  // This is the first signed-in page a new consumer reaches, so it is where a
+  // sign-up tick becomes a `user_consents` row on the two paths that had no
+  // session to write it with: an emailed confirmation link and OAuth.
+  //
+  // Fire-and-forget, and it never touches the wizard's own state: a consent
+  // record that could not be written is not a reason to stop somebody picking a
+  // city. The marker is cleared only on success so a failed write is retried on
+  // the next visit. `confirmedInBrowser: false` is still sent - the server then
+  // decides from what sign-up stamped on the account, and writes nothing for an
+  // account that never met the checkbox.
+  React.useEffect(() => {
+    const confirmedInBrowser = hasPendingLegalAcceptance();
+    recordLegalAcceptance({ confirmedInBrowser })
+      .then((result) => {
+        if (result.ok) clearPendingLegalAcceptance();
+      })
+      .catch((thrown: unknown) => {
+        console.error("[identity] legal acceptance threw during onboarding", thrown);
+      });
+  }, []);
 
   async function finish() {
     // Guards against Finish/Skip firing the completion RPC twice (same
@@ -222,18 +231,6 @@ export default function OnboardingPage() {
     router.push("/home");
   }
 
-  function toggleInterest(label: string) {
-    setInterests((prev) => {
-      const next = new Set(prev);
-      if (next.has(label)) {
-        next.delete(label);
-      } else {
-        next.add(label);
-      }
-      return next;
-    });
-  }
-
   // Entrance-only animation: exit animations under AnimatePresence mode="wait"
   // deadlocked in production (old step never unmounted, next step never
   // mounted), so each step slides in on mount and the old one unmounts
@@ -270,8 +267,7 @@ export default function OnboardingPage() {
             {step === 1 && (
               <CityStep picker={cityPicker} selected={city} onSelect={setCity} />
             )}
-            {step === 2 && <InterestsStep selected={interests} onToggle={toggleInterest} />}
-            {step === 3 && (
+            {step === 2 && (
               <NotificationsStep checked={notifications} onChange={setNotifications} />
             )}
           </motion.div>

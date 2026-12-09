@@ -47,3 +47,71 @@ const ALLOWED = new Set<string>(CONSENT_COLUMNS);
 export function isConsentColumn(value: unknown): value is ConsentColumn {
   return typeof value === "string" && ALLOWED.has(value);
 }
+
+// =============================================================================
+// Terms and privacy acceptance - public.user_consents
+// =============================================================================
+//
+// The four columns above are PREFERENCES: a consumer flips them at will. This is
+// the other kind of consent, the one given once at sign-up: agreement to the
+// Terms of Service and the Privacy Policy. It has its own table, because it is a
+// record and not a setting - 0002 (amendment A21.2) made `user_consents`
+// immutable, with an owner INSERT policy and no update or delete policy at all.
+//
+// NPC Circular 2023-04 is why sign-up has a checkbox instead of a sentence:
+// consent has to be an affirmative act, so "by continuing you agree" under a
+// button is not one. recordLegalAcceptance in actions.ts writes the rows.
+
+/**
+ * The version of each document a new account agrees to, as
+ * `user_consents.version` (an integer).
+ *
+ * BUMP THE NUMBER WHEN THE PAGE'S MEANING CHANGES - a new processor, a new
+ * purpose, a new retention rule - not for a typo. The number is what lets
+ * somebody later answer "which text did this person agree to", so it has to
+ * move with src/app/(marketing)/terms and src/app/(marketing)/privacy.
+ *
+ * A constant and not a read of `legal_versions` (0070), deliberately: that
+ * table's `version` is text and nothing writes it yet, and a sign-up must not
+ * fail because a reference table is empty.
+ */
+export const LEGAL_PAGE_VERSIONS = { terms: 1, privacy: 1 } as const;
+
+export type LegalPageSlug = keyof typeof LEGAL_PAGE_VERSIONS;
+
+/** Insertion order is the order the checkbox names them. */
+export const LEGAL_PAGE_SLUGS: readonly LegalPageSlug[] = ["terms", "privacy"];
+
+/** What a ticked box is recorded as before a session exists to write a row. */
+export interface LegalAcceptance {
+  terms: number;
+  privacy: number;
+  /** ISO 8601, the moment the form was submitted with the box ticked. */
+  accepted_at: string;
+}
+
+export function newLegalAcceptance(now: Date = new Date()): LegalAcceptance {
+  return { ...LEGAL_PAGE_VERSIONS, accepted_at: now.toISOString() };
+}
+
+/**
+ * The `user_metadata` key email sign-up stamps the acceptance under.
+ *
+ * With email confirmation on, `signUp` returns NO session, so the browser
+ * cannot insert into `user_consents` yet (the insert policy needs
+ * `auth.uid()`). The acceptance rides on the auth user instead, where it is
+ * durable from the first second, and becomes a row the first time the account
+ * has a session.
+ */
+export const LEGAL_ACCEPTANCE_METADATA_KEY = "legal_acceptance";
+
+/**
+ * sessionStorage key for the same thing on the OAuth path, which has no
+ * metadata to stamp: the tick has to survive a round trip to Google and back.
+ *
+ * sessionStorage and not localStorage on purpose. It survives a same-tab
+ * redirect, which is all an OAuth round trip is, and dies with the tab - so a
+ * tick left behind by somebody who abandoned sign-up on a shared device cannot
+ * be picked up later as the next person's consent.
+ */
+export const PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY = "giya.pending-legal-acceptance";

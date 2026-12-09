@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   signInWithOAuth: vi.fn(),
   resend: vi.fn(),
   registerCurrentDevice: vi.fn(),
+  recordLegalAcceptance: vi.fn(),
   push: vi.fn(),
 }));
 
@@ -65,6 +66,7 @@ vi.mock("@/lib/supabase/client", () => ({
 
 vi.mock("@/features/identity/actions", () => ({
   registerCurrentDevice: mocks.registerCurrentDevice,
+  recordLegalAcceptance: mocks.recordLegalAcceptance,
 }));
 
 const SignupPage = (await import("./page")).default;
@@ -81,18 +83,150 @@ const AWAITING_CONFIRMATION = {
   error: null,
 };
 
-function signUp(): void {
-  render(<SignupPage />);
+const legalCheckbox = () =>
+  screen.getByRole("checkbox", { name: /I agree to the Terms of Service and Privacy Policy/ });
+
+function fillForm(): void {
   fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Ana Cruz" } });
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ana@example.com" } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "hunter2hunter2" } });
+}
+
+/** Fills the form, ticks the legal checkbox, and submits. */
+function signUp(): void {
+  render(<SignupPage />);
+  fillForm();
+  fireEvent.click(legalCheckbox());
   fireEvent.click(screen.getByRole("button", { name: /Create account/ }));
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
   mocks.signUp.mockResolvedValue(WITH_SESSION);
+  mocks.signInWithOAuth.mockResolvedValue({ error: null });
   mocks.registerCurrentDevice.mockResolvedValue(undefined);
+  mocks.recordLegalAcceptance.mockResolvedValue({ ok: true });
+});
+
+// NPC Circular 2023-04: consent is an affirmative act. The page used to say "By
+// continuing you agree to the Terms of Service and Privacy Policy" under the
+// button - a sentence nobody acts on, and nothing was recorded.
+describe("the terms and privacy checkbox", () => {
+  it("CRITICAL: is there, required, and NOT ticked by default", () => {
+    render(<SignupPage />);
+
+    expect(legalCheckbox()).not.toBeChecked();
+    expect(legalCheckbox()).toBeRequired();
+  });
+
+  it("links to both documents", () => {
+    render(<SignupPage />);
+
+    expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
+    expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+  });
+
+  it("the browse-wrap sentence is gone", () => {
+    render(<SignupPage />);
+
+    expect(screen.queryByText(/By continuing you agree/i)).not.toBeInTheDocument();
+  });
+
+  it("CRITICAL: blocks email sign-up until it is ticked", async () => {
+    render(<SignupPage />);
+    fillForm();
+    fireEvent.click(screen.getByRole("button", { name: /Create account/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/agree to the Terms/i);
+    expect(mocks.signUp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Google", "google"],
+    ["Facebook", "facebook"],
+  ])("CRITICAL: blocks Continue with %s until it is ticked", async (label) => {
+    render(<SignupPage />);
+    fireEvent.click(screen.getByRole("button", { name: `Continue with ${label}` }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/agree to the Terms/i);
+    expect(mocks.signInWithOAuth).not.toHaveBeenCalled();
+  });
+
+  it("clears the complaint as soon as the box is ticked", async () => {
+    render(<SignupPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+    await screen.findByRole("alert");
+
+    fireEvent.click(legalCheckbox());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("CRITICAL: stamps the acceptance on the new account, so it exists before any session does", async () => {
+    // With email confirmation on there is no session to write user_consents
+    // with yet. The auth user carries it until there is.
+    mocks.signUp.mockResolvedValue(AWAITING_CONFIRMATION);
+
+    signUp();
+
+    await waitFor(() => expect(mocks.signUp).toHaveBeenCalledTimes(1));
+    const data = mocks.signUp.mock.calls[0]?.[0].options.data;
+    expect(data.legal_acceptance).toEqual({
+      terms: 1,
+      privacy: 1,
+      accepted_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    });
+    // The fields the signup trigger reads are still there.
+    expect(data).toMatchObject({ full_name: "Ana Cruz", intended_role: "consumer" });
+  });
+
+  it("CRITICAL: writes the consent record as soon as a session exists, before navigating", async () => {
+    const order: string[] = [];
+    mocks.recordLegalAcceptance.mockImplementation(async () => {
+      order.push("consent");
+      return { ok: true };
+    });
+    mocks.push.mockImplementation(() => {
+      order.push("push");
+    });
+
+    signUp();
+
+    await waitFor(() => expect(order).toEqual(["consent", "push"]));
+    expect(mocks.recordLegalAcceptance).toHaveBeenCalledWith({ confirmedInBrowser: true });
+  });
+
+  it("does not try to write a consent row while there is no session", async () => {
+    mocks.signUp.mockResolvedValue(AWAITING_CONFIRMATION);
+
+    signUp();
+
+    await waitFor(() => expect(mocks.signUp).toHaveBeenCalled());
+    expect(mocks.recordLegalAcceptance).not.toHaveBeenCalled();
+  });
+
+  it("a failed consent write does not strand a working account on the form", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.recordLegalAcceptance.mockRejectedValue(new Error("Failed to fetch"));
+
+    signUp();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/onboarding"));
+    consoleError.mockRestore();
+  });
+
+  it("CRITICAL: carries the tick across the OAuth round trip", async () => {
+    // signInWithOAuth leaves the page. The tick has to be findable when the
+    // browser comes back signed in; onboarding reads this key.
+    render(<SignupPage />);
+    fireEvent.click(legalCheckbox());
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+    await waitFor(() => expect(mocks.signInWithOAuth).toHaveBeenCalledTimes(1));
+    const stored = JSON.parse(window.sessionStorage.getItem("giya.pending-legal-acceptance") ?? "null");
+    expect(stored).toMatchObject({ terms: 1, privacy: 1 });
+  });
 });
 
 describe("sign-up that lands a session immediately", () => {

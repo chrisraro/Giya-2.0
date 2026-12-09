@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { DeleteAccountSection } from "@/features/account/components/delete-account-section";
+import { ExportDataButton } from "@/features/account/components/export-data-button";
 import { ConsentSettings } from "@/features/identity/components/consent-settings";
 import { CONSENTS_LOAD_FAILED } from "@/features/identity/messages";
 import { getMyConsents, getMyConsumerProfile } from "@/features/identity/server/repo";
@@ -62,6 +64,27 @@ export default async function ProfileSettingsPage() {
           {CONSENTS_LOAD_FAILED}
         </p>
       )}
+
+      {/* OUTSIDE the consent branch on purpose. Access and erasure are rights
+          under RA 10173, not preferences, so a failed consent read above must
+          not take them off the screen with it. */}
+      <section className="mt-10 flex flex-col gap-3" aria-labelledby="your-data-heading">
+        <h2 id="your-data-heading" className="text-title-m text-on-surface">
+          Your data
+        </h2>
+        <p className="text-body-s text-on-surface-variant">
+          You can take a copy of what Giya holds about you, or delete your account. Our{" "}
+          <Link href="/privacy" className="text-primary hover:underline">
+            Privacy Policy
+          </Link>{" "}
+          explains both.
+        </p>
+        <ExportDataButton />
+      </section>
+
+      <div className="mt-8">
+        <DeleteAccountSection />
+      </div>
     </main>
   );
 }
