@@ -79,9 +79,10 @@ export type NotificationTone = "reward" | "waiting" | "muted" | "neutral";
 
 /**
  * The delivery channels this schema can hold, matching the check constraint on
- * `notifications.channel` in 0030_notification_delivery.sql. 'push' is in the
- * vocabulary and in no kind's channel list: there are still no VAPID keys and no
- * FCM registration, so a kind that claimed push would fan out rows nothing sends.
+ * `notifications.channel` in 0030_notification_delivery.sql. 'push' is standard
+ * Web Push with VAPID keys (doc 41 section 5, 2026-12-10 amendment; migration
+ * 0092), delivered by the `notify.push` worker to the browsers a consumer
+ * subscribed in their settings.
  */
 export type NotificationChannel = "in_app" | "push" | "email";
 
@@ -148,6 +149,40 @@ export interface NotificationKindEntry {
    * writing new words. See src/lib/email/render.ts.
    *
    * It is far easier to add a kind to this list than to un-send what it sent.
+   *
+   * WHICH KINDS PUSH, AND WHY THE LIST IS TWO ITEMS LONG
+   *
+   * A push lights up a lock screen the consumer was not looking at, in front of
+   * whoever else can see it. So the bar is "is the consumer WAITING for this
+   * answer", and marketing never clears it:
+   *
+   *   points_awarded    YES. Most receipts are approved in seconds while the app
+   *                     is open, and then the push is merely redundant; the ones
+   *                     that matter are the receipts a person reviewed hours
+   *                     later, where the consumer has long since put the phone
+   *                     away and is waiting to hear.
+   *   receipt_rejected  YES, for the reason it emails: the consumer expected
+   *                     something, got nothing, and has a next step only they
+   *                     can take. The copy is the same consumer-safe row.
+   *   receipt_in_review NO. "A person will look at this" is not an answer; the
+   *                     answer is one of the two kinds above, and it pushes.
+   *   reward_claimed    NO. They just tapped Claim and are looking at the code.
+   *   reward_expiring   NO. A nudge, not an outcome.
+   *   points_expiring   NOT YET, and not for want of merit - a deadline is
+   *                     exactly what a push is for. It is raised by pg_cron in
+   *                     SQL (0044/0046), which cannot enqueue a job, so a push
+   *                     row for it would be a row nothing sends: the same gap
+   *                     its email channel already has (supabase/README.md,
+   *                     "Known limitations"). Add it here when a reconciler
+   *                     exists for pending SQL-raised rows.
+   *   campaign_budget_exhausted  NO. Staff-facing; the portal has no push
+   *                     opt-in and is outside the service worker's scope of
+   *                     concern (doc 41 preamble).
+   *   campaign_push     NEVER by this route, despite the name (it is doc 30's
+   *                     name for the marketing kind). Marketing rides on a
+   *                     consent worded for EMAIL.
+   *
+   * Every push kind also lists `in_app`: nothing exists only as a push.
    */
   channels: readonly NotificationChannel[];
 }
@@ -157,13 +192,13 @@ export const NOTIFICATION_KIND_REGISTRY: Record<NotificationKind, NotificationKi
     icon: "check_circle",
     tone: "reward",
     transactional: true,
-    channels: ["in_app"],
+    channels: ["in_app", "push"],
   },
   receipt_rejected: {
     icon: "info",
     tone: "muted",
     transactional: true,
-    channels: ["in_app", "email"],
+    channels: ["in_app", "email", "push"],
   },
   receipt_in_review: {
     icon: "hourglass_top",
@@ -228,6 +263,13 @@ export const NOTIFICATION_KIND_REGISTRY: Record<NotificationKind, NotificationKi
 export function kindEmails(kind: string): boolean {
   return isNotificationKind(kind)
     ? NOTIFICATION_KIND_REGISTRY[kind].channels.includes("email")
+    : false;
+}
+
+/** Whether a kind is also delivered as a Web Push to subscribed browsers. */
+export function kindPushes(kind: string): boolean {
+  return isNotificationKind(kind)
+    ? NOTIFICATION_KIND_REGISTRY[kind].channels.includes("push")
     : false;
 }
 

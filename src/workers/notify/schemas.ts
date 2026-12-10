@@ -31,3 +31,16 @@ export const notifyEmailPayloadSchema = z.object({
 });
 
 export type NotifyEmailPayload = z.infer<typeof notifyEmailPayloadSchema>;
+
+/**
+ * The `notify.push` payload. The same shape as email on purpose: a job names
+ * the push-channel `notifications` rows to send, and nothing else - the words,
+ * the recipient and the subscriptions are all read from the database at send
+ * time, so a payload cannot be used to push arbitrary text to anyone.
+ */
+export const notifyPushPayloadSchema = z.object({
+  job_id: z.string().uuid(),
+  notification_ids: z.array(z.string().uuid()).min(1).max(500),
+});
+
+export type NotifyPushPayload = z.infer<typeof notifyPushPayloadSchema>;

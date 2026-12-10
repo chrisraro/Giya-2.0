@@ -14,7 +14,7 @@ import {
 
 describe("the queue registry", () => {
   it("registers only queues that doc 39 names", () => {
-    expect([...QUEUE_NAMES]).toEqual(["notify.email", "ocr.process"]);
+    expect([...QUEUE_NAMES]).toEqual(["notify.email", "notify.push", "ocr.process"]);
   });
 
   // 0029's `jobs_queue_check` constrains the shape of the column, and a

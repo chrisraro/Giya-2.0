@@ -308,6 +308,25 @@ const serverEnvSchema = z.object({
   // mail, which is the documented dormant state every credential in this
   // file degrades to.
   OPS_ALERT_EMAIL: z.string().optional(),
+  // Web Push (doc 41 section 5 as amended; src/lib/push/config.ts). All three
+  // optional, and push is on only when all three are present and valid: with
+  // any missing, the settings control says "not available yet", the fan-out
+  // skips the push channel and nothing throws. Generate the pair once with
+  // `npx web-push generate-vapid-keys`.
+  //
+  // The PUBLIC key is read here, on the server, and handed to the browser as a
+  // prop by the settings page. It is deliberately NOT in the client schema
+  // above: that schema fails as a unit, and a malformed push key must not be
+  // able to present itself as a missing Supabase URL.
+  //
+  // Shapes are the encodings web-push itself insists on (base64url, no
+  // padding: a 65-byte uncompressed P-256 point and a 32-byte scalar). Checked
+  // here so a truncated paste degrades to "not available yet" with one warning
+  // naming the key, instead of throwing inside a job.
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{87}$/).optional(),
+  VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  // RFC 8292's `sub` claim: how a push service can reach the sender.
+  VAPID_SUBJECT: z.string().regex(/^(mailto:.+@.+|https:\/\/.+)$/).optional(),
 });
 
 type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -361,6 +380,9 @@ export function getServerEnv(): ServerEnv {
     EMAIL_FROM: emptyToUndefined(process.env.EMAIL_FROM),
     METRICS_TOKEN: emptyToUndefined(process.env.METRICS_TOKEN),
     OPS_ALERT_EMAIL: emptyToUndefined(process.env.OPS_ALERT_EMAIL),
+    NEXT_PUBLIC_VAPID_PUBLIC_KEY: emptyToUndefined(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+    VAPID_PRIVATE_KEY: emptyToUndefined(process.env.VAPID_PRIVATE_KEY),
+    VAPID_SUBJECT: emptyToUndefined(process.env.VAPID_SUBJECT),
   };
 
   const requiredShape = Object.fromEntries(

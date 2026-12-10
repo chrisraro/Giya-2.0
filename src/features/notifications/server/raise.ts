@@ -2,11 +2,12 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { isPushConfigured } from "@/lib/push/config";
 import { enqueue } from "@/lib/queue/publish";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/lib/supabase/types";
 
-import { kindEmails } from "../kinds";
+import { kindEmails, kindPushes } from "../kinds";
 import type { NotificationKind } from "../kinds";
 
 // ===========================================================================
@@ -91,6 +92,8 @@ export interface RaiseNotificationDeps {
    * client per notification would be a connection per message.
    */
   supabase: SupabaseClient<Database>;
+  /** Whether VAPID keys exist. Injected by tests; defaults to the real env. */
+  pushConfigured?: () => boolean;
 }
 
 /**
@@ -206,6 +209,10 @@ export async function raiseNotification(input: RaiseNotificationInput): Promise<
       await raiseEmailChannel(deps, message);
     }
 
+    if (kindPushes(input.kind)) {
+      await raisePushChannel(deps, message);
+    }
+
     return true;
   } catch (error) {
     // The last-resort swallow, and the whole point of the module. Anything
@@ -277,6 +284,87 @@ async function raiseEmailChannel(
   if (result.status === "failed") {
     console.error(
       `[notifications/raise] email row ${inserted.id} exists but could not be enqueued: ${result.reason}`,
+    );
+  }
+}
+
+/**
+ * The push channel (doc 41 section 5 as amended; migration 0092).
+ *
+ * BEST EFFORT BY CONSTRUCTION, and unlike the email channel it can be absent
+ * for three ordinary reasons, each of which ends here quietly with the inbox
+ * row already written:
+ *
+ *   1. no VAPID keys in this deployment        -> nothing is read or written
+ *   2. migration 0092 not applied (no table)   -> the probe errors, we stop
+ *   3. this user never turned push on          -> no subscriptions, no row
+ *
+ * Reason 3 is why the subscription is looked up HERE rather than left to the
+ * worker: most users will have none, and a pending push row plus a job per
+ * notification for each of them would be queue traffic whose only outcome is
+ * "nothing to send".
+ *
+ * The preference (`consumers.push_enabled`) and suspension are deliberately
+ * NOT checked here. Doc 30 section 5.5 has them re-checked at send time, and
+ * the worker does that (src/workers/notify/push.ts); checking twice in two
+ * places is how the two answers drift.
+ *
+ * Has its own try/catch: nothing in here may turn a raised inbox notification
+ * into a reported failure.
+ */
+async function raisePushChannel(
+  deps: RaiseNotificationDeps,
+  message: ChannelMessage,
+): Promise<void> {
+  try {
+    if (!(deps.pushConfigured ?? isPushConfigured)()) return;
+
+    const { data: subscriptions, error: probeError } = await deps.supabase
+      .from("push_subscriptions")
+      .select("id")
+      .eq("user_id", message.user_id)
+      .limit(1);
+
+    if (probeError !== null) {
+      // Expected until 0092 is applied. Info, not error: it is a known state of
+      // the deployment and would otherwise fire on every approved receipt.
+      console.info(
+        `[notifications/raise] push subscriptions are unreadable (migration 0092 applied?); skipping the push channel for ${message.kind}`,
+      );
+      return;
+    }
+    if ((subscriptions ?? []).length === 0) return;
+
+    const { data: inserted, error } = await deps.supabase
+      .from("notifications")
+      .insert({ ...message, channel: "push", status: "pending" })
+      .select("id")
+      .single();
+
+    if (error !== null || inserted === null) {
+      console.error(
+        `[notifications/raise] could not raise the push channel for ${message.kind}`,
+        error,
+      );
+      return;
+    }
+
+    const result = await enqueue({
+      queue: "notify.push",
+      payload: { notification_ids: [inserted.id] },
+      businessId: message.business_id,
+      dedupeKey: inserted.id,
+    });
+
+    if (result.status === "failed") {
+      console.error(
+        `[notifications/raise] push row ${inserted.id} exists but could not be enqueued: ${result.reason}`,
+      );
+    }
+  } catch (error) {
+    console.error(
+      `[notifications/raise] unexpected failure raising the push channel for ${message.kind}`,
+      error,
     );
   }
 }

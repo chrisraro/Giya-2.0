@@ -36,7 +36,7 @@
 // the same rule 0026 applied to the notification kinds it did not create.
 
 /** Every queue this build has a worker for. Doc 39's registry, narrowed. */
-export const QUEUE_NAMES = ["notify.email", "ocr.process"] as const;
+export const QUEUE_NAMES = ["notify.email", "notify.push", "ocr.process"] as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -92,6 +92,19 @@ export const QUEUE_REGISTRY: Record<QueueName, QueueEntry> = {
     flowControlValue: "rate=10",
     maxDurationSeconds: 60,
     dedupeKeyDescription: "notifications.id of the email-channel row being sent",
+  },
+  // Doc 39's `notify.push` row (5 attempts, 60s), delivered as standard Web
+  // Push rather than FCM (doc 41 section 5, 2026-12-10 amendment). Per-tenant
+  // flow control like email, so one shop's burst of approvals cannot starve
+  // another's. The dedupe key is the push-channel `notifications.id`; the
+  // per-device guarantee is the `push_deliveries` ledger (0092), claimed by the
+  // worker before each send.
+  "notify.push": {
+    maxAttempts: 5,
+    flowControlKey: "push:{business_id}",
+    flowControlValue: "rate=20",
+    maxDurationSeconds: 60,
+    dedupeKeyDescription: "notifications.id of the push-channel row being sent",
   },
   // Doc 39: `ocr.process` [MVP], flow-control key `ocr` (parallelism 10),
   // maxDuration 120s. `maxAttempts: 3` is doc 36 Stage 2's DELIBERATE OVERRIDE

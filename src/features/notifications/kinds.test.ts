@@ -5,6 +5,7 @@ import {
   NOTIFICATION_KIND_REGISTRY,
   isNotificationKind,
   kindEmails,
+  kindPushes,
   notificationKindEntry,
   notificationRoute,
 } from "./kinds";
@@ -153,12 +154,38 @@ describe("channels", () => {
     expect(kindEmails("receipt_in_review")).toBe(false);
   });
 
-  // There are no VAPID keys and no service worker push registration, so a kind
-  // that claimed push would fan out rows nothing sends.
-  it("claims no push channel, because nothing can deliver one", () => {
+  // PUSH (doc 41 section 5, 2026-12-10 amendment). A push lands on a lock
+  // screen, uninvited, so the list is the outcomes a consumer is WAITING on and
+  // nothing else. Pinned as an exact list: adding a kind is a decision, not a
+  // side effect.
+  it("CRITICAL: pushes exactly the two receipt outcomes a consumer is waiting on", () => {
+    const pushing = NOTIFICATION_KINDS.filter((kind) => kindPushes(kind));
+    expect([...pushing].sort()).toEqual(["points_awarded", "receipt_rejected"]);
+  });
+
+  it("CRITICAL: never pushes a marketing kind", () => {
     for (const kind of NOTIFICATION_KINDS) {
-      expect(NOTIFICATION_KIND_REGISTRY[kind].channels).not.toContain("push");
+      if (NOTIFICATION_KIND_REGISTRY[kind].transactional) continue;
+      expect(kindPushes(kind), kind).toBe(false);
     }
+  });
+
+  it("CRITICAL: every push kind also has an inbox row, so nothing exists only as a push", () => {
+    for (const kind of NOTIFICATION_KINDS) {
+      if (!kindPushes(kind)) continue;
+      expect(NOTIFICATION_KIND_REGISTRY[kind].channels).toContain("in_app");
+    }
+  });
+
+  // `points_expiring` is raised by pg_cron in SQL (0044/0046), which cannot
+  // enqueue a job, so a push listed for it would be a row nothing sends - the
+  // same gap its email channel already has (supabase/README.md).
+  it("does not push points_expiring until something can enqueue its SQL-raised rows", () => {
+    expect(kindPushes("points_expiring")).toBe(false);
+  });
+
+  it("never pushes a kind this build does not know", () => {
+    expect(kindPushes("a_kind_from_the_future")).toBe(false);
   });
 
   // The fallback for "I do not know what this is" must never be "send it to
