@@ -10,8 +10,11 @@ import { jobLogger, type Logger } from "@/lib/log";
 import { renderEmail } from "@/lib/email/render";
 import type { EmailCopy } from "@/lib/email/render";
 import { sendEmail } from "@/lib/email/send";
+import { EMAIL_MARKETING_FLAG, MARKETING_EMAIL_KIND } from "@/features/email-campaigns/limits";
+import { isFeatureEnabled } from "@/lib/flags";
 import type { Database } from "@/lib/supabase/types";
 
+import { prepareMarketingEmail } from "./marketing";
 import type { NotifyEmailPayload } from "./schemas";
 
 // =============================================================================
@@ -90,9 +93,20 @@ export interface NotifyEmailDeps {
   readonly send?: typeof sendEmail;
   /** Injected in tests; defaults to APP_ORIGIN, then QSTASH_CALLBACK_ORIGIN. */
   readonly origin?: string | null;
-  /** Injected in tests; resolves the recipient's address from `auth.users`. */
-  readonly resolveAddress?: (userId: string) => Promise<string | null>;
+  /**
+   * Injected in tests; resolves the recipient's address from `auth.users`.
+   * `confirmedOnly` answers null for an address nobody has confirmed, which is
+   * what a marketing send asks for (./marketing.ts).
+   */
+  readonly resolveAddress?: ResolveAddress;
+  /** Injected in tests; defaults to the `email_marketing` kill switch. */
+  readonly isMarketingEnabled?: () => Promise<boolean>;
 }
+
+type ResolveAddress = (
+  userId: string,
+  options?: { confirmedOnly?: boolean },
+) => Promise<string | null>;
 
 export interface NotifyEmailResult {
   readonly sent: number;
@@ -135,8 +149,11 @@ export async function runNotifyEmail(
   const send = deps.send ?? sendEmail;
   const origin = deps.origin === undefined ? resolveOrigin() : deps.origin;
   const log = jobLogger(payload.job_id).with({ worker: "notify.email" });
-  const resolveAddress =
-    deps.resolveAddress ?? ((userId: string) => readAddress(supabase, userId, log));
+  const resolveAddress: ResolveAddress =
+    deps.resolveAddress ??
+    ((userId, options) => readAddress(supabase, userId, log, options?.confirmedOnly === true));
+  const isMarketingEnabled =
+    deps.isMarketingEnabled ?? (() => isFeatureEnabled(EMAIL_MARKETING_FLAG));
 
   let sent = 0;
   let skipped = 0;
@@ -170,7 +187,14 @@ export async function runNotifyEmail(
   skipped += payload.notification_ids.length - found.length;
 
   for (const row of found) {
-    const outcome = await deliver(row, { supabase, send, origin, resolveAddress, log });
+    const outcome = await deliver(row, {
+      supabase,
+      send,
+      origin,
+      resolveAddress,
+      isMarketingEnabled,
+      log,
+    });
     if (outcome === "sent") sent += 1;
     else if (outcome === "skipped") skipped += 1;
     else if (outcome === "terminal") failedTerminal += 1;
@@ -194,12 +218,70 @@ interface DeliverDeps {
   readonly supabase: SupabaseClient<Database>;
   readonly send: typeof sendEmail;
   readonly origin: string | null;
-  readonly resolveAddress: (userId: string) => Promise<string | null>;
+  readonly resolveAddress: ResolveAddress;
+  readonly isMarketingEnabled: () => Promise<boolean>;
   readonly log: Logger;
+}
+
+/**
+ * A marketing row (0091, `kind = 'campaign_push'`). Same queue, same claim and
+ * the same `pending` gate as every other row; what differs is who decides
+ * whether it may go, and that is ./marketing.ts, which re-reads the kill
+ * switch, the recipient and the campaign at this moment.
+ *
+ * The notification id is passed to the provider as its idempotency key. The
+ * `pending` gate already stops a replay from re-sending a row that was
+ * recorded as sent; the key covers the one case it cannot, a worker that sent
+ * and died before recording it.
+ */
+async function deliverMarketing(row: NotificationRow, deps: DeliverDeps): Promise<DeliveryOutcome> {
+  const prepared = await prepareMarketingEmail(row, {
+    supabase: deps.supabase,
+    origin: deps.origin,
+    resolveAddress: (userId, options) => deps.resolveAddress(userId, options),
+    isEnabled: deps.isMarketingEnabled,
+    log: deps.log,
+  });
+
+  if (prepared.action === "suppress") {
+    await markRow(deps.supabase, row.id, "failed", prepared.reason, deps.log);
+    return "skipped";
+  }
+
+  const result = await deps.send({
+    to: prepared.to,
+    subject: prepared.subject,
+    html: prepared.html,
+    text: prepared.text,
+    headers: prepared.headers,
+    idempotencyKey: row.id,
+  });
+
+  if (result.ok) {
+    await markRow(deps.supabase, row.id, "sent", null, deps.log);
+    return "sent";
+  }
+  if (result.retryable) {
+    deps.log.warn("retryable send failure; row left pending", {
+      notification_id: row.id,
+      user_id: row.user_id,
+      reason: result.reason,
+    });
+    return "retryable";
+  }
+  // Resend quotes the rejected address back in some refusals, and this text is
+  // stored on the row: the address is scrubbed before it is written.
+  await markRow(deps.supabase, row.id, "failed", result.reason.replaceAll(prepared.to, "[recipient]"), deps.log);
+  return "terminal";
 }
 
 async function deliver(row: NotificationRow, deps: DeliverDeps): Promise<DeliveryOutcome> {
   try {
+    // Marketing rows take their own path, and take it FIRST: nothing below
+    // (the transactional preference rules, the row's own title and body) is
+    // the right rule for them.
+    if (row.kind === MARKETING_EMAIL_KIND) return await deliverMarketing(row, deps);
+
     // Doc 30 section 5.5: preferences are re-checked BY THE WORKER, not only at
     // fan-out. The window between the two is small and the rule is not about
     // size: an opt-out that arrives after the row was written must win, because
@@ -352,6 +434,7 @@ async function readAddress(
   supabase: SupabaseClient<Database>,
   userId: string,
   log: Logger,
+  confirmedOnly = false,
 ): Promise<string | null> {
   try {
     const { data, error } = await supabase.auth.admin.getUserById(userId);
@@ -359,6 +442,9 @@ async function readAddress(
       log.error("could not read the address", { err: error, user_id: userId });
       return null;
     }
+    // Marketing asks for a confirmed address only: an unconfirmed one may not
+    // belong to the person who typed it.
+    if (confirmedOnly && !data.user.email_confirmed_at) return null;
     const email = data.user.email;
     return email === undefined || email.length === 0 ? null : email;
   } catch (error) {

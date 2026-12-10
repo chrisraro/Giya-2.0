@@ -12,7 +12,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const mocks = vi.hoisted(() => ({ resolveStaffContext: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  resolveStaffContext: vi.fn(),
+  loadEmailCampaignScreen: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
@@ -21,6 +24,17 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/features/businesses/server/resolve-owner-business", () => ({
   resolveStaffContext: mocks.resolveStaffContext,
+}));
+// Email marketing sends: the page reads one server function and renders one
+// client island. Both are replaced so this file stays about the page.
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({}) }));
+vi.mock("@/features/email-campaigns/server/service", () => ({
+  defaultEmailCampaignDeps: () => ({}),
+  loadEmailCampaignScreen: mocks.loadEmailCampaignScreen,
+}));
+vi.mock("@/features/email-campaigns/actions", () => ({
+  sendEmailCampaignAction: vi.fn(),
+  sendTestEmailAction: vi.fn(),
 }));
 
 const Page = (await import("./page")).default;
@@ -59,5 +73,70 @@ describe("/business/marketing", () => {
     const source = readFileSync("src/app/(business)/business/(portal)/marketing/page.tsx", "utf8");
 
     expect(source).not.toMatch(/integrations\/meta\/(components|server|actions)/);
+  });
+});
+
+describe("/business/marketing, email your customers", () => {
+  const OWNER = {
+    businessId: "b",
+    userId: "u",
+    role: "owner",
+    businessName: "Kape Diaria",
+    businessStatus: "active",
+  };
+
+  it("CRITICAL: shows the composer to an owner when the feature is available", async () => {
+    mocks.resolveStaffContext.mockResolvedValue(OWNER);
+    mocks.loadEmailCampaignScreen.mockResolvedValue({
+      availability: { available: true },
+      recipientCount: 12,
+      campaigns: [],
+    });
+
+    render(await Page());
+
+    expect(screen.getByRole("heading", { name: "Email your customers" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Subject")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send to 12 customers" })).toBeInTheDocument();
+    // The Facebook notice is still there.
+    expect(screen.getByText(/handled for you by the Giya team/i)).toBeInTheDocument();
+  });
+
+  it("CRITICAL: says 'not available yet' with the reason, and offers no way to send", async () => {
+    mocks.resolveStaffContext.mockResolvedValue({ ...OWNER, role: "manager" });
+    mocks.loadEmailCampaignScreen.mockResolvedValue({
+      availability: {
+        available: false,
+        reason: "Email sends are not available yet. Giya has not turned this feature on.",
+      },
+      recipientCount: null,
+      campaigns: [],
+    });
+
+    render(await Page());
+
+    expect(screen.getByText(/not available yet\. Giya has not turned this feature on/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
+  });
+
+  it("CRITICAL: does not show the composer to the marketing role, and reads nothing for it", async () => {
+    render(await Page());
+
+    expect(screen.queryByRole("heading", { name: "Email your customers" })).not.toBeInTheDocument();
+    expect(mocks.loadEmailCampaignScreen).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rest of the screen when the email section cannot be loaded", async () => {
+    mocks.resolveStaffContext.mockResolvedValue(OWNER);
+    mocks.loadEmailCampaignScreen.mockRejectedValue(new Error("boom"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(await Page());
+
+    expect(screen.getByText(/handled for you by the Giya team/i)).toBeInTheDocument();
+    expect(screen.getByText(/could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
+    error.mockRestore();
   });
 });

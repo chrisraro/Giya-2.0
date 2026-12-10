@@ -96,7 +96,44 @@ export async function getMyConsumerProfile(): Promise<ConsumerProfileDTO | null>
  * Each field is mapped from its own column by hand rather than spread, so the
  * mapping is a thing a test can pin one column at a time.
  */
-export type ConsentReadResult = { ok: true; consents: ConsentState } | { ok: false };
+export type ConsentReadResult =
+  | {
+      ok: true;
+      consents: ConsentState;
+      /**
+       * True when `marketing_opt_in` is on but no opt-in was ever RECORDED in
+       * `marketing_consent_events` (0091): the preference was turned on before
+       * that record existed. Email marketing sends reach only a recorded
+       * opt-in, so this person is in no audience, and the settings screen
+       * shows the switch off with one line asking them to confirm.
+       */
+      marketingNeedsConfirmation: boolean;
+    }
+  | { ok: false };
+
+/**
+ * Whether an opted-in consumer has a recorded opt-in. UNKNOWN READS AS "YES":
+ * before migration 0091 the table does not exist, and a failed read must not
+ * tell somebody their switch is off. Nothing is sent on this answer; the
+ * audience rule in the database is the control.
+ */
+async function hasRecordedMarketingOptIn(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from("marketing_consent_events")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("opted_in", true)
+      .limit(1);
+    if (error !== null || data === null) return true;
+    return data.length > 0;
+  } catch {
+    return true;
+  }
+}
 
 export async function getMyConsents(): Promise<ConsentReadResult> {
   const supabase = await createClient();
@@ -115,8 +152,13 @@ export async function getMyConsents(): Promise<ConsentReadResult> {
 
   if (error !== null || data === null) return { ok: false };
 
+  const marketingNeedsConfirmation = data.marketing_opt_in
+    ? !(await hasRecordedMarketingOptIn(supabase, user.id))
+    : false;
+
   return {
     ok: true,
+    marketingNeedsConfirmation,
     consents: {
       marketing_opt_in: data.marketing_opt_in,
       push_enabled: data.push_enabled,

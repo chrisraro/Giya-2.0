@@ -90,7 +90,7 @@ describe("/profile/settings on a good read", () => {
 
     await renderSettings();
 
-    expect(screen.getByRole("switch", { name: "Marketing messages" })).toHaveAttribute(
+    expect(screen.getByRole("switch", { name: "Marketing emails from shops you visit" })).toHaveAttribute(
       "aria-checked",
       "false",
     );

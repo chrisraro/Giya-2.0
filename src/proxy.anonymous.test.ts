@@ -52,6 +52,21 @@ describe("proxy without a session cookie", () => {
     expect(new URL(response.headers.get("location") ?? "").pathname).toBe("/admin/login");
   });
 
+  // Email marketing sends: the unsubscribe link has to work for someone who is
+  // not signed in, and a mail client's one-click POST carries no cookie at all.
+  it("CRITICAL: never sends the unsubscribe link, its page or its one-click POST to login", async () => {
+    const post = new NextRequest(new URL("/api/unsubscribe?token=t", ORIGIN), {
+      method: "POST",
+      body: "List-Unsubscribe=One-Click",
+    });
+
+    for (const request of [req("/api/unsubscribe?token=t"), req("/unsubscribe?token=t"), req("/unsubscribed"), post]) {
+      const response = await proxy(request);
+      expect(response.headers.get("location"), request.nextUrl.pathname).toBeNull();
+    }
+    expect(mocks.updateSession).not.toHaveBeenCalled();
+  });
+
   it("ignores unrelated cookies", async () => {
     await proxy(req("/", "theme=dark; other=1"));
 

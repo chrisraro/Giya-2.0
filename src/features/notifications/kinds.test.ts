@@ -32,6 +32,8 @@ const DATABASE_KINDS = [
   "reward_expiring",
   "campaign_budget_exhausted",
   "points_expiring",
+  // 0091, email marketing sends.
+  "campaign_push",
 ];
 
 describe("the kind list matches the database", () => {
@@ -50,7 +52,7 @@ describe("the kind list matches the database", () => {
     for (const kind of NOTIFICATION_KINDS) {
       expect(isNotificationKind(kind)).toBe(true);
     }
-    expect(isNotificationKind("campaign_push")).toBe(false);
+    expect(isNotificationKind("birthday_greeting")).toBe(false);
     expect(isNotificationKind("")).toBe(false);
   });
 
@@ -91,14 +93,16 @@ describe("Mango is rewards language (doc 16)", () => {
   });
 });
 
-describe("every kind this slice raises is transactional", () => {
+describe("transactional and marketing kinds", () => {
   // Doc 30 section 5.4/5.5: marketing kinds need marketing_opt_in, and a
-  // transactional in_app row ignores toggles. The first `false` here will be
-  // campaign_push, and it must arrive with the preference check, not before it.
-  it("is classed transactional, so no preference gate is silently skipped", () => {
-    for (const kind of NOTIFICATION_KINDS) {
-      expect(NOTIFICATION_KIND_REGISTRY[kind].transactional).toBe(true);
-    }
+  // transactional in_app row ignores toggles. campaign_push (0091) is the first
+  // `false`, and it arrived with the preference check: the worker re-reads
+  // marketing_opt_in at send time (src/workers/notify/marketing.test.ts).
+  it("classes exactly one kind as marketing, so no preference gate is silently skipped", () => {
+    const marketing = NOTIFICATION_KINDS.filter(
+      (kind) => !NOTIFICATION_KIND_REGISTRY[kind].transactional,
+    );
+    expect(marketing).toEqual(["campaign_push"]);
   });
 });
 
@@ -116,14 +120,23 @@ describe("every kind this slice raises is transactional", () => {
 // list than to un-send what it sent.
 
 describe("channels", () => {
-  it("delivers every kind to the inbox, which is the guaranteed channel", () => {
+  it("delivers every transactional kind to the inbox, which is the guaranteed channel", () => {
     for (const kind of NOTIFICATION_KINDS) {
+      if (!NOTIFICATION_KIND_REGISTRY[kind].transactional) continue;
       expect(NOTIFICATION_KIND_REGISTRY[kind].channels).toContain("in_app");
     }
   });
 
-  it("emails exactly three kinds: the rejection the consumer must act on, the budget alert the owner must act on, and the expiry warning the consumer must act on before its deadline", () => {
-    const emailing = NOTIFICATION_KINDS.filter((kind) => kindEmails(kind));
+  // The consent a marketing send rides on is for EMAIL ("Marketing emails from
+  // shops you visit"). An inbox copy would be a channel nobody agreed to.
+  it("CRITICAL: sends marketing by email only, never to the inbox", () => {
+    expect(NOTIFICATION_KIND_REGISTRY.campaign_push.channels).toEqual(["email"]);
+  });
+
+  it("emails exactly three transactional kinds: the rejection the consumer must act on, the budget alert the owner must act on, and the expiry warning the consumer must act on before its deadline", () => {
+    const emailing = NOTIFICATION_KINDS.filter(
+      (kind) => kindEmails(kind) && NOTIFICATION_KIND_REGISTRY[kind].transactional,
+    );
     expect([...emailing].sort()).toEqual([
       "campaign_budget_exhausted",
       "points_expiring",
@@ -151,8 +164,8 @@ describe("channels", () => {
   // The fallback for "I do not know what this is" must never be "send it to
   // their inbox anyway".
   it("never emails a kind this build does not know", () => {
-    expect(kindEmails("campaign_push")).toBe(false);
-    expect(notificationKindEntry("campaign_push").channels).toEqual(["in_app"]);
+    expect(kindEmails("birthday_greeting")).toBe(false);
+    expect(notificationKindEntry("birthday_greeting").channels).toEqual(["in_app"]);
   });
 });
 

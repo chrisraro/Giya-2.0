@@ -491,6 +491,26 @@ export async function saveConsent(column: string, value: boolean): Promise<Actio
   // to an index signature.
   const patch: Partial<Record<ConsentColumn, boolean>> = { [column]: value };
 
+  // TURNING MARKETING ON IS WRITTEN AS OFF, THEN ON. The consent record
+  // (`marketing_consent_events`, migration 0091) is written by a trigger when
+  // the column CHANGES, and email marketing sends reach only a recorded
+  // opt-in. An opt-in from before that record existed is already `true`, so
+  // writing `true` again would change nothing, record nothing, and leave the
+  // person out of every audience after they had just confirmed. For everyone
+  // else the first write is a no-op.
+  if (column === "marketing_opt_in" && value) {
+    const { error: resetError } = await supabase
+      .from("consumers")
+      .update({ marketing_opt_in: false })
+      .eq("id", user.id);
+    if (resetError) {
+      return {
+        ok: false,
+        message: infrastructureFailure("consent update failed", resetError, CONSENT_SAVE_FAILED),
+      };
+    }
+  }
+
   const { error } = await supabase.from("consumers").update(patch).eq("id", user.id);
 
   if (error) {

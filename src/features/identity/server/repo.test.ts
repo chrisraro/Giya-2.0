@@ -195,6 +195,61 @@ function consentRow(on: string) {
   };
 }
 
+describe("getMyConsents: a marketing opt-in with no recorded consent (0091)", () => {
+  // Email marketing sends only go to a consumer with a RECORDED opt-in
+  // (marketing_consent_events). Someone who turned the preference on before
+  // that record existed is in no audience, so the screen must not show them a
+  // switch that says "on".
+  function withEvents(result: { data: unknown; error: { code?: string; message: string } | null }) {
+    mocks.from.mockImplementation((table: string) => {
+      if (table === "consumers") return { select: mocks.consumersSelect };
+      if (table === "marketing_consent_events") {
+        const chain = { eq: () => chain, limit: async () => result };
+        return { select: () => chain };
+      }
+      throw new Error(`unexpected table: ${table}`);
+    });
+  }
+
+  it("CRITICAL: flags an opt-in that has no recorded event", async () => {
+    mocks.consumersMaybeSingle.mockResolvedValue({ data: consentRow("marketing_opt_in"), error: null });
+    withEvents({ data: [], error: null });
+
+    const result = await getMyConsents();
+
+    expect(result.ok && result.marketingNeedsConfirmation).toBe(true);
+  });
+
+  it("does not flag an opt-in that was recorded", async () => {
+    mocks.consumersMaybeSingle.mockResolvedValue({ data: consentRow("marketing_opt_in"), error: null });
+    withEvents({ data: [{ id: "e1" }], error: null });
+
+    const result = await getMyConsents();
+
+    expect(result.ok && result.marketingNeedsConfirmation).toBe(false);
+  });
+
+  it("does not flag someone who is opted out, and does not even ask", async () => {
+    mocks.consumersMaybeSingle.mockResolvedValue({ data: consentRow("push_enabled"), error: null });
+    withEvents({ data: [], error: null });
+
+    const result = await getMyConsents();
+
+    expect(result.ok && result.marketingNeedsConfirmation).toBe(false);
+    expect(mocks.from).not.toHaveBeenCalledWith("marketing_consent_events");
+  });
+
+  it("does not flag anyone when the record cannot be read (the table arrives with the migration)", async () => {
+    mocks.consumersMaybeSingle.mockResolvedValue({ data: consentRow("marketing_opt_in"), error: null });
+    withEvents({ data: null, error: { code: "PGRST205", message: "no such table" } });
+
+    const result = await getMyConsents();
+
+    expect(result.ok && result.marketingNeedsConfirmation).toBe(false);
+    expect(result.ok && result.consents.marketing_opt_in).toBe(true);
+  });
+});
+
 describe("getMyConsents", () => {
   it("reads all four consent columns in one statement", async () => {
     mocks.consumersMaybeSingle.mockResolvedValue({ data: consentRow("push_enabled"), error: null });
@@ -224,6 +279,7 @@ describe("getMyConsents", () => {
 
     expect(await getMyConsents()).toEqual({
       ok: true,
+      marketingNeedsConfirmation: false,
       consents: {
         marketing_opt_in: true,
         push_enabled: false,
@@ -238,6 +294,7 @@ describe("getMyConsents", () => {
 
     expect(await getMyConsents()).toEqual({
       ok: true,
+      marketingNeedsConfirmation: false,
       consents: {
         marketing_opt_in: false,
         push_enabled: true,
@@ -252,6 +309,7 @@ describe("getMyConsents", () => {
 
     expect(await getMyConsents()).toEqual({
       ok: true,
+      marketingNeedsConfirmation: false,
       consents: {
         marketing_opt_in: false,
         push_enabled: false,
@@ -269,6 +327,7 @@ describe("getMyConsents", () => {
 
     expect(await getMyConsents()).toEqual({
       ok: true,
+      marketingNeedsConfirmation: false,
       consents: {
         marketing_opt_in: false,
         push_enabled: false,

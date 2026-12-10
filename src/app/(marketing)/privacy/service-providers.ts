@@ -72,8 +72,8 @@ export const SERVICE_PROVIDERS: readonly ServiceProvider[] = [
   {
     name: "Resend",
     receives: "Your email address and the content of the email we are sending you.",
-    why: "To deliver the emails Giya sends you about your account, such as a notice that a receipt was approved.",
-    source: "src/lib/email/send.ts",
+    why: "To deliver the emails Giya sends you about your account, such as a notice that a receipt needs another photo. If you turn on marketing emails from shops you visit, it also delivers those: Giya sends them for the shop, and the shop never receives your email address.",
+    source: "src/lib/email/send.ts, src/workers/notify/email.ts, src/workers/notify/marketing.ts",
   },
   {
     name: "hCaptcha",

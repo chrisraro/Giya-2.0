@@ -55,7 +55,10 @@ export default async function ProfileSettingsPage() {
       </p>
 
       {result.ok ? (
-        <ConsentSettings consents={result.consents} />
+        <ConsentSettings
+          consents={result.consents}
+          marketingNeedsConfirmation={result.marketingNeedsConfirmation}
+        />
       ) : (
         <p
           role="alert"
