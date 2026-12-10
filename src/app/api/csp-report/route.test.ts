@@ -12,7 +12,8 @@ vi.mock("@/lib/log", async (orig) => {
   return { ...actual, requestLogger: () => ({ warn, info: vi.fn(), error: vi.fn(), with: vi.fn() }) };
 });
 
-import { MAX_REPORT_BYTES, POST } from "./route";
+import { MAX_REPORT_BYTES } from "./limits";
+import { POST } from "./route";
 
 function post(body: string, contentType = "application/csp-report", headers: Record<string, string> = {}) {
   return POST(

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { requestLogger, resolveRequestId } from "@/lib/log";
 import { checkRateLimit } from "@/lib/rate-limit";
 
+import { MAX_REPORT_BYTES } from "./limits";
+
 // =============================================================================
 // POST /api/csp-report - browser CSP violation telemetry (doc 15 "Transport & headers").
 // =============================================================================
@@ -19,8 +21,9 @@ import { checkRateLimit } from "@/lib/rate-limit";
 // URLs) and `script-sample` can carry page content, so neither query strings nor samples
 // are ever copied into a log line.
 
-/** A real report is well under 2 KB; 16 KB leaves room for long URLs and refuses abuse. */
-export const MAX_REPORT_BYTES = 16 * 1024;
+// MAX_REPORT_BYTES lives in ./limits: a route file may export only handlers and
+// route config, and `next build --webpack` (mandatory for the service worker)
+// type-checks that.
 const MAX_REPORTS_PER_REQUEST = 10;
 const RATE_LIMIT = 30;
 const RATE_WINDOW_SECONDS = 60;
