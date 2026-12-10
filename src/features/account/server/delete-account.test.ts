@@ -54,6 +54,7 @@ function makeDeps(overrides: Partial<Deps> = {}): Deps {
     anonymizeConsumer: vi.fn(step("anonymizeConsumer")),
     deleteDevices: vi.fn(step("deleteDevices")),
     deleteFavorites: vi.fn(step("deleteFavorites")),
+    removeReviews: vi.fn(step("removeReviews")),
     deleteNotifications: vi.fn(step("deleteNotifications")),
     removeAvatarObject: vi.fn(step("removeAvatarObject")),
     disableAuthUser: vi.fn(step("disableAuthUser")),
@@ -93,12 +94,27 @@ describe("the happy path", () => {
       "anonymizeConsumer",
       "deleteDevices",
       "deleteFavorites",
+      "removeReviews",
       "deleteNotifications",
       "removeAvatarObject",
       "disableAuthUser",
       "anonymizeAuthUser",
       "signOut",
     ]);
+  });
+
+  it("takes the user's reviews down, and treats a failure as a leftover, not a stop", async () => {
+    const deps = makeDeps({
+      removeReviews: vi.fn(async () => ({ ok: false as const, detail: "timeout" })),
+    });
+
+    const result = await deleteAccount(deps, input());
+
+    expect(deps.removeReviews).toHaveBeenCalledWith(USER_ID);
+    // The profile is already blank by then, so the run must still end the login.
+    expect(result).toMatchObject({ ok: true, leftovers: ["reviews"] });
+    expect(deps.disableAuthUser).toHaveBeenCalled();
+    expect(deps.signOut).toHaveBeenCalled();
   });
 
   it("blanks the profile to a placeholder name and stamps the soft delete", async () => {

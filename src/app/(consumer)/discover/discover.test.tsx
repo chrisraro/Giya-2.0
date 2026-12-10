@@ -24,6 +24,16 @@ const mocks = vi.hoisted(() => ({
   listActiveBusinesses: vi.fn(),
   listRefCities: vi.fn(),
   listRefBusinessTypes: vi.fn(),
+  getBusinessRatings: vi.fn(async (ids: readonly string[]) => {
+    void ids;
+    return new Map<string, { average: number; count: number }>();
+  }),
+}));
+
+// Ratings on the cards (migration 0090). Empty by default, which is also what
+// the real read returns before the migration is applied.
+vi.mock("@/features/reviews/server/service", () => ({
+  getBusinessRatings: mocks.getBusinessRatings,
 }));
 
 vi.mock("@/features/businesses/server/public-repo", () => ({
@@ -67,6 +77,7 @@ beforeEach(() => {
   mocks.listActiveBusinesses.mockResolvedValue([business()]);
   mocks.listRefCities.mockResolvedValue([{ id: "c1", name: "Cebu City" }]);
   mocks.listRefBusinessTypes.mockResolvedValue([{ id: "t1", name: "Coffee Shop" }]);
+  mocks.getBusinessRatings.mockResolvedValue(new Map());
   // The shipping configuration unless a test says otherwise.
   vi.stubEnv("NEXT_PUBLIC_MAPTILER_KEY", "");
 });
@@ -82,6 +93,34 @@ describe("DiscoverPage", () => {
     expect(screen.getByText("Discover Shops")).toBeDefined();
     expect(screen.getByPlaceholderText("Search shops by name...")).toBeDefined();
     expect(screen.getByText("Cozy Cafe")).toBeDefined();
+  });
+});
+
+describe("ratings on the cards (migration 0090)", () => {
+  it("reads every card's rating in ONE call and shows it only where there is one", async () => {
+    mocks.listActiveBusinesses.mockResolvedValue([
+      business(),
+      business({ id: "biz-2", slug: "lugaw", name: "Lugaw Republic" }),
+    ]);
+    mocks.getBusinessRatings.mockResolvedValue(new Map([["biz-1", { average: 4.25, count: 8 }]]));
+
+    await renderPage({});
+
+    expect(mocks.getBusinessRatings).toHaveBeenCalledTimes(1);
+    expect(mocks.getBusinessRatings).toHaveBeenCalledWith(["biz-1", "biz-2"]);
+    const rated = screen.getByRole("link", { name: /Cozy Cafe/ });
+    expect(rated).toHaveTextContent("4.3");
+    expect(rated).toHaveTextContent("out of 5 from 8 reviews");
+    expect(screen.getByRole("link", { name: /Lugaw Republic/ })).not.toHaveTextContent("out of 5");
+  });
+
+  it("lists every shop with no rating at all before the migration is applied", async () => {
+    mocks.listActiveBusinesses.mockResolvedValue([business()]);
+    mocks.getBusinessRatings.mockResolvedValue(new Map());
+
+    await renderPage({});
+
+    expect(screen.getByRole("link", { name: /Cozy Cafe/ })).not.toHaveTextContent("out of 5");
   });
 });
 

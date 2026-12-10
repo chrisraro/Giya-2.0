@@ -135,8 +135,12 @@ receipt_long
 redeem
 refresh
 remove
+reply
+report
 restaurant_menu
+restore
 resume
+reviews
 route
 router
 rule

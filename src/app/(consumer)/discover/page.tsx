@@ -7,6 +7,7 @@ import {
   listRefCities,
 } from "@/features/businesses/server/public-repo";
 import { DiscoverMap } from "@/features/discovery/components/discover-map";
+import { getBusinessRatings } from "@/features/reviews/server/service";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,10 @@ export default async function DiscoverPage({
     listRefCities(),
     listRefBusinessTypes(),
   ]);
+
+  // One query for every card's rating, not one per card. It never throws and
+  // is empty until migration 0090 is applied, so it cannot cost a shop its row.
+  const ratings = await getBusinessRatings(businesses.map((business) => business.id));
 
   return (
     <main className="mx-auto max-w-md px-4 pt-6 pb-24">
@@ -125,7 +130,7 @@ export default async function DiscoverPage({
           />
         ) : (
           businesses.map((business) => (
-            <BusinessCard key={business.id} business={business} />
+            <BusinessCard key={business.id} business={business} rating={ratings.get(business.id)} />
           ))
         )}
       </section>

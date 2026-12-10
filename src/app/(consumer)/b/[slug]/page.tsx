@@ -22,6 +22,11 @@ import { isFavorite } from "@/features/favorites/server/repo";
 import { FavoriteButton } from "@/features/favorites/components/favorite-button";
 import { FacebookPageEmbed } from "@/features/integrations/meta/components/facebook-page-embed";
 import { getMetaAppIdForSdk } from "@/lib/integrations/meta-sdk";
+import { ReviewsSection } from "@/features/reviews/components/reviews-section";
+import { StarRating } from "@/features/reviews/components/star-rating";
+import { formatAverage, reviewCountLabel } from "@/features/reviews/format";
+import { getMyReviewState, getPublicReviews, reviewsDepsFor } from "@/features/reviews/server/service";
+import { EMPTY_REVIEWS_PAGE } from "@/features/reviews/types";
 
 export const revalidate = 60;
 
@@ -64,7 +69,13 @@ export default async function PublicBusinessPage({
     data: { user },
   } = await supabase.auth.getUser();
 
-  const [menuGroups, rewards, balance, promotions, isFav] = await Promise.all([
+  // Reviews read through the session client this page already holds, so they
+  // add no second auth check. Both degrade: a failed read (or a database that
+  // does not have migration 0090 yet) renders "No reviews yet" with no write
+  // control, never an error page for a shop whose menu loaded fine.
+  const reviewsDeps = reviewsDepsFor(supabase, user?.id ?? null);
+
+  const [menuGroups, rewards, balance, promotions, isFav, reviews, myReview] = await Promise.all([
     getPublicMenu(business.id),
     getPublicRewards(business.id),
     user
@@ -83,6 +94,14 @@ export default async function PublicBusinessPage({
     isFavorite(business.id).catch((error: unknown) => {
       console.error("[storefront] favourite check failed; rendering as not favourited", error);
       return false;
+    }),
+    getPublicReviews({ businessId: business.id }, reviewsDeps).catch((error: unknown) => {
+      console.error("[storefront] reviews read failed; rendering as no reviews", error);
+      return EMPTY_REVIEWS_PAGE;
+    }),
+    getMyReviewState(business.id, reviewsDeps).catch((error: unknown) => {
+      console.error("[storefront] own review read failed; rendering without the write control", error);
+      return null;
     }),
   ]);
 
@@ -142,6 +161,20 @@ export default async function PublicBusinessPage({
 
         <h1 className="mt-3 text-headline-s text-on-surface">{business.name}</h1>
         {caption ? <p className="mt-0.5 text-body-s text-on-surface-variant">{caption}</p> : null}
+        {reviews.ratingAverage !== null && reviews.ratingCount > 0 ? (
+          <a
+            href="#reviews"
+            className="mt-1 inline-flex items-center gap-1.5 rounded-md3-xs text-body-s text-on-surface-variant outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <StarRating
+              value={reviews.ratingAverage}
+              label={`Rated ${formatAverage(reviews.ratingAverage)} out of 5`}
+            />
+            <span>
+              {formatAverage(reviews.ratingAverage)} · {reviewCountLabel(reviews.ratingCount)}
+            </span>
+          </a>
+        ) : null}
         {business.description ? (
           <p className="mt-2 text-body-m text-on-surface-variant">{business.description}</p>
         ) : null}
@@ -218,6 +251,8 @@ export default async function PublicBusinessPage({
       <div className="mt-6 px-4">
         <PublicMenu groups={menuGroups} />
       </div>
+
+      <ReviewsSection businessId={business.id} page={reviews} viewer={myReview} />
 
       <div className="fixed inset-x-0 bottom-24 z-30 px-4">
         <div className="mx-auto max-w-md">

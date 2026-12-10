@@ -103,7 +103,7 @@ Client crops square → upload to `avatars` bucket (public-read per 15), path `a
 ### 4.4 Preferences & privacy [MVP]
 | Toggle | Column | Effect |
 |---|---|---|
-| Marketing messages | `consumers.marketing_opt_in` | Gates all `campaign_push`/marketing-kind sends (§5.5) |
+| Marketing emails from shops you visit | `consumers.marketing_opt_in` | Gates all `campaign_push`/marketing-kind sends (§5.5). Every change is recorded with a timestamp in `marketing_consent_events` (migration `0091`) |
 | Push notifications | `consumers.push_enabled` | Suppresses `push` channel fan-out entirely |
 | Email notifications | `consumers.email_enabled` | Suppresses `email` channel fan-out |
 | GPS fraud check | `consumers.gps_fraud_opt_in` | Enables `submitted_lat/lng` capture on receipts (24); off = EXIF GPS stripped (15) |
@@ -139,7 +139,7 @@ Adding a kind = code + this table (never schema, 25). `data` always `{route, par
 | `points_adjusted` | [MVP] | in_app | `{business_id, points, adjust_reason}` | `/wallet` |
 | `reward_expiring` | [V1] | push, in_app | `{claim_id, expires_at}` | `/rewards/claims/{claim_id}` — sent T-72h and T-24h (`../30-modules/33-consumer-pwa.md`) |
 | `points_expiring` | [V1] | push, in_app | `{business_id, points, expires_on}` — T-30d/T-7d per `../30-modules/35-points-engine.md` | `/wallet/{business_id}` |
-| `campaign_push` | [V1] | push, in_app, email | `{campaign_id, business_id}` | `/b/{slug}?c={campaign_id}` |
+| `campaign_push` | [V1] | push, in_app, email (as built in `0091`: **email only**, `{email_campaign_id, business_id}`) | `{campaign_id, business_id}` | `/b/{slug}?c={campaign_id}` |
 | `announcement` | [MVP] | in_app | `{announcement_id}` | `/announcements/{id}` |
 | `birthday_greeting` | [V1] | push | `{business_id, campaign_id}` | `/b/{slug}` |
 | `export_ready` | [V1] | email, in_app | `{export_id}` | signed URL screen |

@@ -16,6 +16,7 @@ Data: `../20-data/21-schema-identity.md`, `../20-data/24-schema-receipts-ai.md`,
 | `/admin/admins` | Platform admin management | [MVP] | super_admin only |
 | `/admin/receipts` | Receipt review escalation queue | [MVP] | admin, super_admin |
 | `/admin/fraud` | Fraud alerts & duplicate dashboard | [V1] | admin, super_admin |
+| `/admin/reviews` | Review moderation **(as built, 0090)**: the newest 50 reviews, ones a business reported first. Hide, restore, or close a report, each with a required reason, through `admin_moderate_review` (state change and audit row in one transaction; actions `review.hidden` / `review.restored` / `review.report_dismissed`). Hiding removes a review from the shop's page and its rating; it does not delete it. | [V1] | admin, super_admin (support read-only) |
 | `/admin/content/{announcements,banners,faqs,pages,tags}` | CMS CRUD | [V1; announcements MVP-optional] | admin, super_admin |
 | `/admin/content/reference` | `ref_cities` / `ref_business_types` / `ref_food_types` | [MVP seed UI acceptable; full V1] | admin, super_admin |
 | `/admin/flags` | Feature flags | [V1 UI; flags exist MVP] | super_admin only |

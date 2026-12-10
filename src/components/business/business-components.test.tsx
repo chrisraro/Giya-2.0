@@ -68,6 +68,21 @@ describe("Sidebar", () => {
     }
   });
 
+  // /business/reviews admits owner and manager (REVIEWS_PORTAL_ROLES): a reply
+  // is the shop speaking in public.
+  it("offers Reviews to an owner and a manager, and to nobody else", () => {
+    for (const role of ["owner", "manager"]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.getByRole("link", { name: "Reviews" })).toHaveAttribute("href", "/business/reviews");
+      unmount();
+    }
+    for (const role of ["marketing", "staff", null]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.queryByRole("link", { name: "Reviews" })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("lists the same role-gated entries in the mobile drawer", () => {
     render(<Sidebar mobileOpen onMobileClose={() => {}} role="owner" />);
     // Desktop rail and drawer both render in jsdom (the breakpoint is CSS).

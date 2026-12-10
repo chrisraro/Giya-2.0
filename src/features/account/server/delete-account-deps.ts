@@ -32,6 +32,9 @@ const RECEIPT_IMAGE_MAX_PASSES = 50;
  */
 const MISSING_FUNCTION_CODES = new Set(["PGRST202", "42883"]);
 
+/** The same, for a table: migration 0090 (reviews) has not been applied. */
+const MISSING_TABLE_CODES = new Set(["PGRST205", "42P01"]);
+
 // The real side effects behind ./delete-account.ts. That file holds the order
 // and the rules and is what the tests exercise; this one is deliberately a list
 // of single statements with nothing to decide.
@@ -188,6 +191,20 @@ export function buildDeleteAccountDeps(args: {
 
     async deleteFavorites(userId) {
       const { error } = await service.from("favorites").delete().eq("user_id", userId);
+      return toStep(error);
+    },
+
+    async removeReviews(userId) {
+      // Soft delete plus a blanked comment, on every row the user ever wrote
+      // (a review they had already deleted keeps its text until now). The
+      // rating trigger (0090) recomputes each shop's average as part of this
+      // statement, so a deleted account stops counting at once.
+      const { error } = await service
+        .from("reviews")
+        .update({ comment: null, deleted_at: new Date().toISOString(), updated_by: userId })
+        .eq("consumer_id", userId);
+      // The code deploys before 0090 is applied. No table means no reviews.
+      if (error !== null && MISSING_TABLE_CODES.has(error.code)) return { ok: true };
       return toStep(error);
     },
 

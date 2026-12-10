@@ -38,7 +38,10 @@ import { DELETE_CONFIRMATION_WORD, isDeleteConfirmation } from "../confirmation"
 //               consumer row's city and consents.
 //   4. remove   the rows that are the user's own and nobody else's record:
 //               devices, favorites, notifications; and the avatar object, which
-//               sits in a PUBLIC bucket.
+//               sits in a PUBLIC bucket. Their REVIEWS are taken down here too
+//               (soft-deleted, comment blanked): a review is the user's own
+//               words shown in public under their first name, and free text
+//               can say who they are. See `removeReviews`.
 //   5. end      the login: scramble the auth email to a non-deliverable
 //               placeholder, ban the auth user; then scrub what the admin API
 //               cannot reach (auth.identities, sessions, refresh tokens, phone,
@@ -137,6 +140,15 @@ export interface DeleteAccountDeps {
   anonymizeConsumer(userId: string): Promise<StepResult>;
   deleteDevices(userId: string): Promise<StepResult>;
   deleteFavorites(userId: string): Promise<StepResult>;
+  /**
+   * Take the user's reviews off every shop's page (migration 0090): stamp
+   * `deleted_at` and blank the comment. The rows stay, as soft deletes do, and
+   * the rating trigger recomputes each shop's average in the same statement.
+   * A database without the reviews table yet is a success: there is nothing
+   * to take down. If this step fails it is a leftover, and the public read
+   * still shows "Former member" instead of a name for a deleted profile.
+   */
+  removeReviews(userId: string): Promise<StepResult>;
   deleteNotifications(userId: string): Promise<StepResult>;
   removeAvatarObject(publicUrl: string): Promise<StepResult>;
   /**
@@ -280,6 +292,7 @@ export async function deleteAccount(
 
   await cleanup("devices", () => deps.deleteDevices(userId));
   await cleanup("favorites", () => deps.deleteFavorites(userId));
+  await cleanup("reviews", () => deps.removeReviews(userId));
   await cleanup("notifications", () => deps.deleteNotifications(userId));
   // Row first, object second - the ordering rule of identity/actions.ts. The
   // bucket is public and CDN-served, so "deleted" has to mean the face is gone.

@@ -94,6 +94,10 @@ create table public.businesses (
   plan_limits      jsonb not null default '{}',
   verified_at      timestamptz,
   suspended_reason text,
+  -- review aggregates (26 A21.4, migration 0090): only `published`, not-deleted reviews count.
+  -- Written by the trigger reviews_refresh_business_rating and by nothing else.
+  rating_avg       numeric(3,2) check (rating_avg between 1.00 and 5.00),
+  rating_count     integer not null default 0 check (rating_count >= 0),
   search_tsv       tsvector generated always as (
                      to_tsvector('simple', unaccent(coalesce(name,'') || ' ' || coalesce(description,'')))
                    ) stored

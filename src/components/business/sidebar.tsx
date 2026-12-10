@@ -9,6 +9,7 @@ import { Logo } from "@/components/brand/logo";
 // this client component ships no server code.
 import { QR_HUB_ROLES } from "@/features/businesses/qr/roles";
 import { RECEIPT_TEMPLATE_ROLES } from "@/features/receipts/templates/roles";
+import { REVIEWS_PORTAL_ROLES } from "@/features/reviews/roles";
 import { cn } from "@/lib/utils";
 
 const RECEIPTS_HREF = "/business/receipts";
@@ -37,6 +38,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/business/qr", label: "QR codes", icon: "qr_code_2", roles: QR_HUB_ROLES },
   { href: "/business/menu", label: "Menu", icon: "restaurant_menu" },
   { href: "/business/customers", label: "Customers", icon: "group" },
+  { href: "/business/reviews", label: "Reviews", icon: "chat", roles: REVIEWS_PORTAL_ROLES },
   { href: "/business/rewards", label: "Rewards", icon: "redeem" },
   { href: "/business/staff", label: "Staff", icon: "group_add" },
   { href: "/business/settings", label: "Settings", icon: "settings" },
