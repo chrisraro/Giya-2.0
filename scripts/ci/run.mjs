@@ -14,6 +14,19 @@ export const BUILD_ENV = {
   REDEMPTION_TOKEN_SECRET: "ci-placeholder-redemption-secret-not-real-000000000000",
 };
 
+// The service worker's cache names embed a build id and `next build` refuses
+// the "dev" placeholder (next.config.ts assertBuildIdIsReal). GitHub Actions
+// supplies GITHUB_SHA; a local `npm run ci` has nothing, so use the commit.
+function buildId() {
+  const fromEnv = process.env.GIYA_BUILD_ID || process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA;
+  if (fromEnv) return fromEnv;
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "ci-local";
+  }
+}
+
 function sh(cmd, args, env = {}) {
   const r = spawnSync(cmd, args, { stdio: "inherit", shell: process.platform === "win32", env: { ...process.env, ...env } });
   return r.status === 0;
@@ -47,7 +60,7 @@ const steps = [
       return sh("bash", ["scripts/sdd/check-grants.sh", base]);
     },
   ],
-  ["build", () => sh("npm", ["run", "build"], BUILD_ENV)],
+  ["build", () => sh("npm", ["run", "build"], { ...BUILD_ENV, GIYA_BUILD_ID: buildId() })],
 ];
 
 for (const [name, run] of steps) {

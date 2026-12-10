@@ -3,6 +3,7 @@
 account_balance_wallet
 add
 add_circle
+add_to_home_screen
 adjust
 admin_panel_settings
 ads_click
@@ -30,7 +31,9 @@ check_circle
 chevron_right
 class
 close
+cloud_done
 cloud_off
+cloud_upload
 code
 conditions
 construction
@@ -83,9 +86,11 @@ image_not_supported
 info
 insights
 ios
+ios_share
 key
 keyboard
 label
+launch
 light
 light_mode
 link_off
@@ -105,7 +110,6 @@ notes
 notification_important
 notifications
 notifications_active
-outbox
 pages
 paid
 password
@@ -167,6 +171,7 @@ support
 swap_horiz
 sweep
 switch
+sync
 table
 target
 terminal
