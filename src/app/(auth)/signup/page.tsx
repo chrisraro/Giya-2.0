@@ -7,12 +7,16 @@ import type HCaptcha from "@hcaptcha/react-hcaptcha";
 import { AuthCard } from "@/components/auth/auth-card";
 import { SocialButtons } from "@/components/auth/social-buttons";
 import { CheckEmail } from "@/components/auth/check-email";
+import {
+  LEGAL_REQUIRED_MESSAGE,
+  LegalAcceptanceField,
+} from "@/components/auth/legal-acceptance-field";
 import { PasswordField } from "@/components/auth/password-field";
 import { Captcha, CAPTCHA_ENABLED } from "@/components/auth/captcha";
 import { recordLegalAcceptance, registerCurrentDevice } from "@/features/identity/actions";
 import {
   LEGAL_ACCEPTANCE_METADATA_KEY,
-  PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY,
+  carryLegalAcceptanceAcrossSignIn,
   newLegalAcceptance,
 } from "@/features/identity/consents";
 import { TextField } from "@/components/ui/text-field";
@@ -25,8 +29,6 @@ const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
 type Role = "consumer" | "business";
 type SocialProvider = "google" | "facebook";
-
-const LEGAL_REQUIRED = "Please agree to the Terms of Service and Privacy Policy to continue.";
 
 const PROVIDER_LABEL: Record<SocialProvider, string> = {
   google: "Google",
@@ -180,7 +182,7 @@ export default function SignupPage() {
     // Checked with the fields rather than after them, so one submit reports
     // everything that is missing instead of revealing it a tap at a time.
     if (!legalAccepted) {
-      setLegalError(LEGAL_REQUIRED);
+      setLegalError(LEGAL_REQUIRED_MESSAGE);
       hasError = true;
     }
 
@@ -297,24 +299,16 @@ export default function SignupPage() {
 
     // The same gate as the email form: these buttons create an account too.
     if (!legalAccepted) {
-      setLegalError(LEGAL_REQUIRED);
+      setLegalError(LEGAL_REQUIRED_MESSAGE);
       legalRef.current?.focus();
       return;
     }
 
     // signInWithOAuth leaves this page and there is no metadata to stamp on an
-    // OAuth sign-up, so the tick is carried in sessionStorage for the round
-    // trip; /onboarding reads it and writes the consent record. Guarded: a
-    // browser with storage disabled throws here, and that must not block the
-    // sign-up itself.
-    try {
-      window.sessionStorage.setItem(
-        PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY,
-        JSON.stringify(newLegalAcceptance()),
-      );
-    } catch (thrown) {
-      console.error("[identity] could not carry the legal acceptance across sign-in", thrown);
-    }
+    // OAuth sign-up, so the tick is carried in a short-lived cookie for the
+    // round trip; /auth/callback reads it and writes the consent record. See
+    // consents.ts for why a cookie, and why it is not a secret.
+    carryLegalAcceptanceAcrossSignIn();
 
     const supabase = createClient();
     const next = destinationFor(role);
@@ -370,54 +364,15 @@ export default function SignupPage() {
           gates the social buttons as well, and a checkbox that sat between the
           password field and "Create account" would read as belonging only to
           that form. */}
-      <div className="flex flex-col gap-1">
-        <label
-          htmlFor="legal-acceptance"
-          className="flex min-h-12 cursor-pointer items-start gap-3 py-2 text-body-m text-on-surface"
-        >
-          <input
-            ref={legalRef}
-            id="legal-acceptance"
-            type="checkbox"
-            required
-            checked={legalAccepted}
-            aria-invalid={legalError ? true : undefined}
-            aria-describedby={legalError ? "legal-acceptance-error" : undefined}
-            onChange={(event) => {
-              setLegalAccepted(event.target.checked);
-              if (legalError) setLegalError("");
-            }}
-            className="mt-0.5 size-5 shrink-0 cursor-pointer accent-primary outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-          />
-          <span>
-            I agree to the{" "}
-            {/* New tab: following a link out of a half-filled form in the same
-                tab throws the form away. */}
-            <Link
-              href="/terms"
-              target="_blank"
-              rel="noopener"
-              className="text-primary underline-offset-2 hover:underline"
-            >
-              Terms of Service
-            </Link>{" "}
-            and{" "}
-            <Link
-              href="/privacy"
-              target="_blank"
-              rel="noopener"
-              className="text-primary underline-offset-2 hover:underline"
-            >
-              Privacy Policy
-            </Link>
-          </span>
-        </label>
-        {legalError ? (
-          <p id="legal-acceptance-error" role="alert" className="text-body-s text-error">
-            {legalError}
-          </p>
-        ) : null}
-      </div>
+      <LegalAcceptanceField
+        inputRef={legalRef}
+        checked={legalAccepted}
+        error={legalError}
+        onChange={(checked) => {
+          setLegalAccepted(checked);
+          if (legalError) setLegalError("");
+        }}
+      />
       <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate>
         <TextField
           id="name"

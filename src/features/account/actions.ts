@@ -51,6 +51,13 @@ export async function deleteMyAccount(confirmation: string): Promise<DeleteMyAcc
 
   if (!result.ok) return { ok: false, message: result.message };
 
+  if (result.identityScrub === "skipped") {
+    // Not an alarm about this deletion: it is the expected state until 0088 is
+    // applied, and that migration's backfill scrubs this account. Its own
+    // line, so "the RPC is missing" is not buried in a list of leftovers.
+    log.error("account deleted without the sign-in identity scrub: apply migration 0088");
+  }
+
   if (result.leftovers.length > 0) {
     // The account is anonymized and the login is gone; these rows are what an
     // operator still has to sweep. Loud, because nobody else will be told.

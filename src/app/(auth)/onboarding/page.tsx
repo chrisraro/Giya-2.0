@@ -7,8 +7,8 @@ import { Stepper } from "@/components/auth/stepper";
 import { OptInSwitch } from "@/components/auth/opt-in-switch";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/brand/logo";
-import { completeConsumerOnboarding, recordLegalAcceptance } from "@/features/identity/actions";
-import { PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY } from "@/features/identity/consents";
+import { completeConsumerOnboarding, resolveLegalAcceptance } from "@/features/identity/actions";
+import { legalAcceptanceUrl } from "@/features/identity/consents";
 import {
   CityPicker,
   useCityPicker,
@@ -23,28 +23,6 @@ import {
 // decoration. If interests are ever wanted, they arrive with a column and a
 // writer, in that order.
 const STEP_COUNT = 3;
-
-/**
- * Was the sign-up checkbox ticked in this tab? /signup leaves a marker in
- * sessionStorage before it hands the browser to Google or Facebook, because an
- * OAuth sign-up has nowhere else to carry it. Guarded: storage can be disabled,
- * and "no" is the right answer when it cannot be read.
- */
-function hasPendingLegalAcceptance(): boolean {
-  try {
-    return window.sessionStorage.getItem(PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function clearPendingLegalAcceptance(): void {
-  try {
-    window.sessionStorage.removeItem(PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY);
-  } catch {
-    // Nothing to clear if storage is unavailable.
-  }
-}
 
 const VALUE_PROPS: { title: string; body: string; className: string }[] = [
   { title: "Earn", body: "Points on every visit", className: "text-primary" },
@@ -149,26 +127,31 @@ export default function OnboardingPage() {
 
   const canContinue = step !== 1 || city !== null;
 
-  // This is the first signed-in page a new consumer reaches, so it is where a
-  // sign-up tick becomes a `user_consents` row on the two paths that had no
-  // session to write it with: an emailed confirmation link and OAuth.
+  // THE BACKSTOP for the terms and privacy acceptance. /auth/callback and the
+  // sign-in pages settle it for every new session, so this normally finds it
+  // on record and does nothing. It exists for a session that predates that
+  // check: the consumer layout sends every un-onboarded account here, so this
+  // is the one screen such an account cannot avoid.
   //
-  // Fire-and-forget, and it never touches the wizard's own state: a consent
-  // record that could not be written is not a reason to stop somebody picking a
-  // city. The marker is cleared only on success so a failed write is retried on
-  // the next visit. `confirmedInBrowser: false` is still sent - the server then
-  // decides from what sign-up stamped on the account, and writes nothing for an
-  // account that never met the checkbox.
+  // It only ever ASKS. The action records on the stamp email sign-up left on
+  // the account and on nothing else, so an account that never met the checkbox
+  // is sent to /accept-terms and comes back here afterwards.
+  //
+  // A check that fails leaves the wizard usable: an unreadable consent record
+  // is not a reason to stop somebody picking a city, and the next sign-in asks.
+  const acceptanceChecked = React.useRef(false);
   React.useEffect(() => {
-    const confirmedInBrowser = hasPendingLegalAcceptance();
-    recordLegalAcceptance({ confirmedInBrowser })
-      .then((result) => {
-        if (result.ok) clearPendingLegalAcceptance();
+    // Once per mount, whatever identity `router` has between renders.
+    if (acceptanceChecked.current) return;
+    acceptanceChecked.current = true;
+    resolveLegalAcceptance()
+      .then(({ needsAcceptance }) => {
+        if (needsAcceptance) router.replace(legalAcceptanceUrl("/onboarding"));
       })
       .catch((thrown: unknown) => {
-        console.error("[identity] legal acceptance threw during onboarding", thrown);
+        console.error("[identity] legal acceptance check threw during onboarding", thrown);
       });
-  }, []);
+  }, [router]);
 
   async function finish() {
     // Guards against Finish/Skip firing the completion RPC twice (same

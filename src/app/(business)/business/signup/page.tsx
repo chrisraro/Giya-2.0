@@ -6,12 +6,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { Captcha, CAPTCHA_ENABLED } from "@/components/auth/captcha";
+import {
+  LEGAL_REQUIRED_MESSAGE,
+  LegalAcceptanceField,
+} from "@/components/auth/legal-acceptance-field";
 import { SocialButtons } from "@/components/auth/social-buttons";
 import { PasswordField } from "@/components/auth/password-field";
 import { TextField } from "@/components/ui/text-field";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { registerCurrentDevice } from "@/features/identity/actions";
+import { recordLegalAcceptance, registerCurrentDevice } from "@/features/identity/actions";
+import {
+  LEGAL_ACCEPTANCE_METADATA_KEY,
+  carryLegalAcceptanceAcrossSignIn,
+  newLegalAcceptance,
+} from "@/features/identity/consents";
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
@@ -31,6 +40,12 @@ export default function BusinessSignupPage() {
   // wiring as the login pages). No site key: widget renders nothing.
   const [captchaToken, setCaptchaToken] = React.useState("");
   const captchaRef = React.useRef<HCaptcha>(null);
+  // The same Terms and Privacy checkbox /signup has, for the same reason: a
+  // merchant applying here creates an account too, and this page recorded no
+  // acceptance on any of its three routes. Starts false; only a click sets it.
+  const [legalAccepted, setLegalAccepted] = React.useState(false);
+  const [legalError, setLegalError] = React.useState("");
+  const legalRef = React.useRef<HTMLInputElement>(null);
 
   function getBaseUrl(): string {
     if (typeof window !== "undefined") {
@@ -63,6 +78,12 @@ export default function BusinessSignupPage() {
       setPasswordError("");
     }
 
+    // With the fields, so one submit reports everything that is missing.
+    if (!legalAccepted) {
+      setLegalError(LEGAL_REQUIRED_MESSAGE);
+      hasError = true;
+    }
+
     if (hasError) return;
 
     if (CAPTCHA_ENABLED && !captchaToken) {
@@ -82,8 +103,12 @@ export default function BusinessSignupPage() {
         password,
         options: {
           emailRedirectTo: `${baseUrl}/auth/callback?next=/business/onboarding`,
+          // The acceptance rides on the auth user: with email confirmation on
+          // there is no session to write `user_consents` with yet, and
+          // /auth/callback turns this into the rows when the link is opened.
           data: {
             role: "business",
+            [LEGAL_ACCEPTANCE_METADATA_KEY]: newLegalAcceptance(),
           },
           ...(captchaToken && { captchaToken }),
         },
@@ -103,6 +128,17 @@ export default function BusinessSignupPage() {
         } catch (devErr) {
           console.error("[identity] device registration threw during business signup", devErr);
         }
+        // A session came back (email confirmation off), so the record can be
+        // written now. Caught: the acceptance is already stamped on the
+        // account, and a failed insert must not strand a working account here.
+        try {
+          const recorded = await recordLegalAcceptance({ confirmedInBrowser: true });
+          if (!recorded.ok) {
+            console.error("[identity] legal acceptance was not recorded at business signup");
+          }
+        } catch (consentErr) {
+          console.error("[identity] legal acceptance threw during business signup", consentErr);
+        }
         router.push("/business/onboarding");
       } else {
         // No session means Supabase is waiting on email confirmation. Stay
@@ -120,6 +156,17 @@ export default function BusinessSignupPage() {
 
   async function handleSocial(provider: "google" | "facebook") {
     setSocialError("");
+
+    // The same gate as the email form: these buttons create an account too.
+    if (!legalAccepted) {
+      setLegalError(LEGAL_REQUIRED_MESSAGE);
+      legalRef.current?.focus();
+      return;
+    }
+    // Carried to /auth/callback in a short-lived cookie (consents.ts), which
+    // writes the consent record once the provider sends the browser back.
+    carryLegalAcceptanceAcrossSignIn();
+
     const supabase = createClient();
     const baseUrl = getBaseUrl();
 
@@ -160,6 +207,17 @@ export default function BusinessSignupPage() {
         title="Apply to join Giya"
         subtitle="Tell us about your shop. The Giya team reviews every application before it goes live."
       >
+        {/* Above BOTH ways of applying, because it gates both. */}
+        <LegalAcceptanceField
+          inputRef={legalRef}
+          checked={legalAccepted}
+          error={legalError}
+          onChange={(checked) => {
+            setLegalAccepted(checked);
+            if (legalError) setLegalError("");
+          }}
+        />
+
         <SocialButtons
           onGoogle={() => handleSocial("google")}
           onFacebook={() => handleSocial("facebook")}

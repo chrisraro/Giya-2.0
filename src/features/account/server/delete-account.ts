@@ -31,27 +31,52 @@ import { DELETE_CONFIRMATION_WORD, isDeleteConfirmation } from "../confirmation"
 //               audit trail); they hand that over first.
 //   2. audit    one `audit_logs` row, actor_kind 'user'. FIRST among the writes
 //               and a hard gate, for the reason given at `writeAudit` below.
+//   2b. photos  remove the receipt IMAGES from the private `receipts` bucket.
+//               A hard gate, and deliberately before anything irreversible:
+//               see "WHY THE PHOTOS GO FIRST" below.
 //   3. blank    the profile's personal columns and stamp `deleted_at`; reset the
 //               consumer row's city and consents.
 //   4. remove   the rows that are the user's own and nobody else's record:
 //               devices, favorites, notifications; and the avatar object, which
 //               sits in a PUBLIC bucket.
 //   5. end      the login: scramble the auth email to a non-deliverable
-//               placeholder, ban the auth user, sign this session out.
+//               placeholder, ban the auth user; then scrub what the admin API
+//               cannot reach (auth.identities, sessions, refresh tokens, phone,
+//               password hash - `anonymize_auth_user`, migration 0088); then
+//               sign this session out.
 //
 // WHAT IS KEPT, DELIBERATELY:
 //   * points_transactions - never touched. Not read, not written. The service
 //     is not even handed a function that could (delete-account.test.ts pins it).
 //   * receipts, reward_claims, loyalty_cards, business_customers - a business's
 //     records of what happened in its shop. They keep a consumer id that now
-//     resolves to a profile with no name.
+//     resolves to a profile with no name. The receipt ROW stays whole,
+//     including its hashes, which are what duplicate detection compares
+//     (doc 37), and its `image_path`, which is `not null` and now names an
+//     object that is gone; both review queues already render a receipt whose
+//     image cannot be signed.
 //   * user_consents - 0002: "Consent records are immutable: no update or delete
 //     policies". The proof that somebody agreed to the terms has to outlive the
 //     account it was given for.
-//   * receipt IMAGES - there is no storage-delete helper for the `receipts`
-//     bucket anywhere in this codebase, and `receipts.image_path` is evidence
-//     the review queue signs URLs against. Left in place; reported as a gap
-//     rather than improvised here.
+//
+// WHY THE PHOTOS GO FIRST, AND AS A HARD STEP.
+// Doc 24 keeps receipt ROWS as evidence ("never removes rows"); no doc gives a
+// retention rule for the image, and a photo of a receipt can carry a name, a
+// card's last digits and a loyalty number. So they are removed.
+// Every other cleanup in step 4 is a soft failure, reported as a leftover while
+// the run carries on. The photos are not, for two reasons. They are the most
+// personal thing left, so "deleted, except the photos" is the one partial
+// outcome that must not be reported as success. And at step 2b nothing
+// irreversible has happened: stopping there leaves a whole, signed-in account
+// that is told the deletion did not finish and can press the button again (the
+// step is idempotent - it removes whatever is still under the prefix). Run
+// after the profile is blanked, the same failure would leave an anonymized
+// account that nobody can retry for.
+//
+// WHEN `anonymize_auth_user` DOES NOT EXIST YET. The code ships before 0088 is
+// applied. A missing function is not a failed deletion: everything this file
+// can do is done, the result says `identityScrub: "skipped"`, it is logged, and
+// 0088's own backfill scrubs every account deleted in the gap.
 //
 // Every side effect is an injected function. That is what lets the order and
 // the refusals be tested without a database, and it keeps the service-role
@@ -78,6 +103,11 @@ export const DELETED_DISPLAY_NAME = "Deleted user";
 export const ACCOUNT_DELETION_AUDIT_ACTION = "account.deletion_requested";
 
 export type StepResult = { ok: true } | { ok: false; detail: string };
+
+export type IdentityScrubResult =
+  | { status: "done" }
+  | { status: "unavailable" }
+  | { status: "failed"; detail: string };
 
 export type BlockersResult =
   | { ok: true; isPlatformAdmin: boolean; activeStaffBusinessCount: number }
@@ -109,8 +139,18 @@ export interface DeleteAccountDeps {
   deleteFavorites(userId: string): Promise<StepResult>;
   deleteNotifications(userId: string): Promise<StepResult>;
   removeAvatarObject(publicUrl: string): Promise<StepResult>;
+  /**
+   * Every object under the user's prefix in the private `receipts` bucket.
+   * Must be safe to repeat: a retry after a partial failure runs it again.
+   */
+  removeReceiptImages(userId: string): Promise<StepResult>;
   /** Scramble the email and ban. NEVER a delete - see the header. */
   disableAuthUser(userId: string): Promise<StepResult>;
+  /**
+   * The rest of the sign-in identity, through the 0088 RPC. `unavailable` is
+   * the function not existing yet, which is a different fact from it failing.
+   */
+  anonymizeAuthUser(userId: string): Promise<IdentityScrubResult>;
   signOut(): Promise<void>;
   now(): Date;
   /** Detail goes to the log; the consumer only ever sees the copy below. */
@@ -129,6 +169,13 @@ export type DeleteAccountResult =
       ok: true;
       /** Cleanup steps that failed after the point of no return. Logged. */
       leftovers: readonly string[];
+      /**
+       * `skipped`: the RPC is not deployed (0088 not applied yet), so the
+       * identity rows are still there and the migration's backfill removes
+       * them. `failed`: it exists and errored. Either way "auth_identity" is
+       * also in `leftovers`.
+       */
+      identityScrub: "done" | "skipped" | "failed";
     }
   | { ok: false; code: DeleteAccountRefusal; message: string };
 
@@ -191,6 +238,14 @@ export async function deleteAccount(
     return refuse("FAILED");
   }
 
+  // --- 2b. receipt photos ---------------------------------------------------
+  // Hard failure, before anything irreversible. See the header.
+  const photos = await deps.removeReceiptImages(userId);
+  if (!photos.ok) {
+    deps.logFailure("receipt_images", photos.detail);
+    return refuse("FAILED");
+  }
+
   // --- 3. blank the personal columns ---------------------------------------
   // Hard failures: if either does not land, stop while the caller is still
   // signed in and can press the button again. Both are idempotent.
@@ -241,8 +296,27 @@ export async function deleteAccount(
     return refuse("FAILED");
   }
 
+  // The login is banned and re-addressed; now remove what the admin API could
+  // not reach. Soft, like step 4 and for the same reason: the account is
+  // already anonymized and locked, so the worse outcome from here is a session
+  // kept alive over it, not an identity row an operator can still sweep.
+  const scrub = await deps.anonymizeAuthUser(userId);
+  let identityScrub: "done" | "skipped" | "failed" = "done";
+  if (scrub.status === "unavailable") {
+    identityScrub = "skipped";
+    deps.logFailure(
+      "auth_identity",
+      "anonymize_auth_user is not deployed (migration 0088 not applied); its backfill will scrub this account",
+    );
+    leftovers.push("auth_identity");
+  } else if (scrub.status === "failed") {
+    identityScrub = "failed";
+    deps.logFailure("auth_identity", scrub.detail);
+    leftovers.push("auth_identity");
+  }
+
   // Last, because it is the step that takes away the ability to retry.
   await deps.signOut();
 
-  return { ok: true, leftovers };
+  return { ok: true, leftovers, identityScrub };
 }

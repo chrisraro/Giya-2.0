@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
   signInWithOAuth: vi.fn(),
   registerCurrentDevice: vi.fn(),
+  resolveLegalAcceptance: vi.fn(),
   push: vi.fn(),
 }));
 
@@ -61,6 +62,7 @@ vi.mock("@/lib/supabase/client", () => ({
 
 vi.mock("@/features/identity/actions", () => ({
   registerCurrentDevice: mocks.registerCurrentDevice,
+  resolveLegalAcceptance: mocks.resolveLegalAcceptance,
 }));
 
 const LoginPage = (await import("./page")).default;
@@ -76,6 +78,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.signInWithPassword.mockResolvedValue({ error: null });
   mocks.registerCurrentDevice.mockResolvedValue(undefined);
+  mocks.resolveLegalAcceptance.mockResolvedValue({ needsAcceptance: false });
+  mocks.signInWithOAuth.mockResolvedValue({ error: null });
 });
 
 describe("password sign-in registers the device", () => {
@@ -178,5 +182,56 @@ describe("password sign-in registers the device", () => {
     signIn();
 
     await waitFor(() => expect(order).toEqual(["register", "push"]));
+  });
+});
+
+// A password sign-in never passes through /auth/callback, so this page is where
+// an account with no terms acceptance on record gets found - every account
+// older than the sign-up checkbox.
+describe("terms and privacy acceptance", () => {
+  it("CRITICAL: sends an account with nothing on record to be asked, keeping its destination", async () => {
+    mocks.resolveLegalAcceptance.mockResolvedValue({ needsAcceptance: true });
+
+    signIn();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/accept-terms?next=%2Fhome"));
+  });
+
+  it("goes straight through when the acceptance is on record", async () => {
+    signIn();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/home"));
+  });
+
+  it("a check that throws does not strand a signed-in person on the login page", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.resolveLegalAcceptance.mockRejectedValue(new Error("Failed to fetch"));
+
+    signIn();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/home"));
+    consoleError.mockRestore();
+  });
+
+  it("checks nothing when the credentials were refused", async () => {
+    mocks.signInWithPassword.mockResolvedValue({ error: { message: "Invalid login credentials" } });
+
+    signIn();
+
+    await screen.findByRole("alert");
+    expect(mocks.resolveLegalAcceptance).not.toHaveBeenCalled();
+  });
+
+  it("CRITICAL: a social sign-in from here never carries a tick, even one left in this browser", async () => {
+    // This page has no checkbox. A first-time account created from it must be
+    // ASKED on arrival, so any claim cookie /signup left behind is expired
+    // before the browser leaves for the provider.
+    const cookieWrite = vi.spyOn(document, "cookie", "set");
+    render(<LoginPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+    await waitFor(() => expect(mocks.signInWithOAuth).toHaveBeenCalledTimes(1));
+    expect(cookieWrite).toHaveBeenCalledWith(expect.stringMatching(/^giya_legal_acceptance=;.*Max-Age=0/));
+    cookieWrite.mockRestore();
   });
 });

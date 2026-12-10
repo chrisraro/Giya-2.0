@@ -33,6 +33,9 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/identity/actions", () => ({
   registerCurrentDevice: mocks.registerCurrentDevice,
+  // Nothing to ask: the terms-acceptance detour is covered on the consumer
+  // login page, which shares the action.
+  resolveLegalAcceptance: async () => ({ needsAcceptance: false }),
 }));
 
 vi.mock("@/lib/supabase/client", () => ({

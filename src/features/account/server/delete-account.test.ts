@@ -49,6 +49,7 @@ function makeDeps(overrides: Partial<Deps> = {}): Deps {
       return { ok: true as const, avatarUrl: AVATAR_URL };
     }),
     writeAudit: vi.fn(step("writeAudit")),
+    removeReceiptImages: vi.fn(step("removeReceiptImages")),
     anonymizeProfile: vi.fn(step("anonymizeProfile")),
     anonymizeConsumer: vi.fn(step("anonymizeConsumer")),
     deleteDevices: vi.fn(step("deleteDevices")),
@@ -56,6 +57,10 @@ function makeDeps(overrides: Partial<Deps> = {}): Deps {
     deleteNotifications: vi.fn(step("deleteNotifications")),
     removeAvatarObject: vi.fn(step("removeAvatarObject")),
     disableAuthUser: vi.fn(step("disableAuthUser")),
+    anonymizeAuthUser: vi.fn(async () => {
+      calls.push("anonymizeAuthUser");
+      return { status: "done" as const };
+    }),
     signOut: vi.fn(async () => {
       calls.push("signOut");
     }),
@@ -78,11 +83,12 @@ describe("the happy path", () => {
   it("CRITICAL: runs every step in the one safe order", async () => {
     const result = await deleteAccount(makeDeps(), input());
 
-    expect(result).toEqual({ ok: true, leftovers: [] });
+    expect(result).toEqual({ ok: true, leftovers: [], identityScrub: "done" });
     expect(calls).toEqual([
       "loadBlockers",
       "readAvatarUrl",
       "writeAudit",
+      "removeReceiptImages",
       "anonymizeProfile",
       "anonymizeConsumer",
       "deleteDevices",
@@ -90,6 +96,7 @@ describe("the happy path", () => {
       "deleteNotifications",
       "removeAvatarObject",
       "disableAuthUser",
+      "anonymizeAuthUser",
       "signOut",
     ]);
   });
@@ -151,6 +158,7 @@ describe("refusals - nothing is touched", () => {
   /** Everything that changes state. None of it may run on a refusal. */
   function expectUntouched(deps: Deps): void {
     expect(deps.writeAudit).not.toHaveBeenCalled();
+    expect(deps.removeReceiptImages).not.toHaveBeenCalled();
     expect(deps.anonymizeProfile).not.toHaveBeenCalled();
     expect(deps.anonymizeConsumer).not.toHaveBeenCalled();
     expect(deps.deleteDevices).not.toHaveBeenCalled();
@@ -158,6 +166,7 @@ describe("refusals - nothing is touched", () => {
     expect(deps.deleteNotifications).not.toHaveBeenCalled();
     expect(deps.removeAvatarObject).not.toHaveBeenCalled();
     expect(deps.disableAuthUser).not.toHaveBeenCalled();
+    expect(deps.anonymizeAuthUser).not.toHaveBeenCalled();
     expect(deps.signOut).not.toHaveBeenCalled();
   }
 
@@ -223,9 +232,37 @@ describe("failures part-way", () => {
     const result = await deleteAccount(deps, input());
 
     expect(result).toMatchObject({ ok: false, code: "FAILED" });
+    expect(deps.removeReceiptImages).not.toHaveBeenCalled();
     expect(deps.anonymizeProfile).not.toHaveBeenCalled();
     expect(deps.disableAuthUser).not.toHaveBeenCalled();
     expect(deps.signOut).not.toHaveBeenCalled();
+  });
+
+  it("CRITICAL: receipt photos that cannot be removed stop the deletion, and the person is told", async () => {
+    // The photos are the most personal thing a consumer leaves here, and
+    // nothing irreversible has happened yet. So a storage failure is a HARD
+    // stop: the account is intact, the session is kept, and the message says
+    // the deletion did not finish. The alternative - carrying on and reporting
+    // success - is an anonymized account whose photos are still in the bucket,
+    // with nobody left who could press the button again.
+    const deps = makeDeps({ removeReceiptImages: vi.fn(async () => failed("storage 503")) });
+
+    const result = await deleteAccount(deps, input());
+
+    expect(result).toMatchObject({ ok: false, code: "FAILED" });
+    if (!result.ok) expect(result.message).toMatch(/could not finish deleting your account/i);
+    expect(deps.logFailure).toHaveBeenCalledWith("receipt_images", "storage 503");
+    expect(deps.anonymizeProfile).not.toHaveBeenCalled();
+    expect(deps.anonymizeConsumer).not.toHaveBeenCalled();
+    expect(deps.disableAuthUser).not.toHaveBeenCalled();
+    expect(deps.anonymizeAuthUser).not.toHaveBeenCalled();
+    expect(deps.signOut).not.toHaveBeenCalled();
+  });
+
+  it("the audit row is written before any photo is removed", async () => {
+    await deleteAccount(makeDeps(), input());
+
+    expect(calls.indexOf("writeAudit")).toBeLessThan(calls.indexOf("removeReceiptImages"));
   });
 
   it("CRITICAL: a failed profile blanking stops before the login is ended", async () => {
@@ -251,7 +288,11 @@ describe("failures part-way", () => {
 
     const result = await deleteAccount(deps, input());
 
-    expect(result).toEqual({ ok: true, leftovers: ["favorites", "avatar_object"] });
+    expect(result).toEqual({
+      ok: true,
+      leftovers: ["favorites", "avatar_object"],
+      identityScrub: "done",
+    });
     expect(deps.deleteNotifications).toHaveBeenCalled();
     expect(deps.disableAuthUser).toHaveBeenCalled();
     expect(deps.signOut).toHaveBeenCalled();
@@ -265,6 +306,55 @@ describe("failures part-way", () => {
 
     expect(result).toMatchObject({ ok: false, code: "FAILED" });
     expect(deps.signOut).not.toHaveBeenCalled();
+  });
+});
+
+// The sign-in identity: auth.identities, the sessions, and the personal columns
+// on auth.users the admin API cannot reach. One RPC (migration 0088), which may
+// not exist yet - the code deploys before the migration is applied.
+describe("the sign-in identity scrub", () => {
+  it("CRITICAL: runs only after the login has been disabled, and before the sign-out", async () => {
+    await deleteAccount(makeDeps(), input());
+
+    expect(calls.indexOf("disableAuthUser")).toBeLessThan(calls.indexOf("anonymizeAuthUser"));
+    expect(calls.indexOf("anonymizeAuthUser")).toBeLessThan(calls.indexOf("signOut"));
+  });
+
+  it("CRITICAL: a missing RPC does not fail the deletion, and the result says the scrub was skipped", async () => {
+    // PGRST202 before 0088 is applied. Everything else is done by then; the
+    // honest answer is "deleted, identity not scrubbed", not a failure and not
+    // a plain success.
+    const deps = makeDeps({
+      anonymizeAuthUser: vi.fn(async () => ({ status: "unavailable" as const })),
+    });
+
+    const result = await deleteAccount(deps, input());
+
+    expect(result).toEqual({ ok: true, leftovers: ["auth_identity"], identityScrub: "skipped" });
+    expect(deps.signOut).toHaveBeenCalled();
+    expect(deps.logFailure).toHaveBeenCalledWith("auth_identity", expect.stringMatching(/0088/));
+  });
+
+  it("a scrub that fails is reported as failed, and the login is still ended", async () => {
+    // The account is anonymized and banned. Keeping the session over this
+    // would leave a working sign-in on it.
+    const deps = makeDeps({
+      anonymizeAuthUser: vi.fn(async () => ({ status: "failed" as const, detail: "deadlock" })),
+    });
+
+    const result = await deleteAccount(deps, input());
+
+    expect(result).toEqual({ ok: true, leftovers: ["auth_identity"], identityScrub: "failed" });
+    expect(deps.logFailure).toHaveBeenCalledWith("auth_identity", "deadlock");
+    expect(deps.signOut).toHaveBeenCalled();
+  });
+
+  it("is not attempted when the login could not be disabled", async () => {
+    const deps = makeDeps({ disableAuthUser: vi.fn(async () => failed("admin api 500")) });
+
+    await deleteAccount(deps, input());
+
+    expect(deps.anonymizeAuthUser).not.toHaveBeenCalled();
   });
 });
 

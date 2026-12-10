@@ -86,6 +86,14 @@ beforeEach(() => {
 
   sessionBuilders = { business_staff: mocks.makeBuilder(), businesses: mocks.makeBuilder() };
   sessionTable("business_staff").__result = { data: membershipRow(), error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = sessionTable("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   sessionTable("businesses").__result = { data: businessRow(), error: null };
   mocks.sessionFrom.mockImplementation((name: string) => sessionBuilders[name]);
   mocks.getUser.mockResolvedValue({ data: { user: AUTH_USER } });
@@ -128,7 +136,8 @@ beforeEach(() => {
 
 describe("inviteStaffAction: role gating at the action layer", () => {
   it("refuses a staff-role caller outright - the action never reaches the service write", async () => {
-    sessionTable("business_staff").__result = { data: null, error: null }; // .in(role,[owner,manager]) excludes staff
+    // The cashier's own membership row comes back; the roster gate refuses its role.
+    sessionTable("business_staff").__result = { data: membershipRow({ role: "staff" }), error: null };
 
     const result = await actions.inviteStaffAction({ email: "new@example.com", role: "staff" });
 
@@ -175,10 +184,16 @@ describe("inviteStaffAction: role gating at the action layer", () => {
     expect(serviceTable("business_staff").insert).not.toHaveBeenCalled();
   });
 
-  it("asks the database for owner and manager only - the roster gate's own predicate", async () => {
-    await actions.inviteStaffAction({ email: "new@example.com", role: "staff" });
+  it("refuses a marketing caller too - the roster gate is owner and manager only", async () => {
+    sessionTable("business_staff").__result = { data: membershipRow({ role: "marketing" }), error: null };
 
-    expect(sessionTable("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager"]);
+    const result = await actions.inviteStaffAction({ email: "new@example.com", role: "staff" });
+
+    expect(result.ok).toBe(false);
+    expect(serviceTable("business_staff").insert).not.toHaveBeenCalled();
+    // The gate is a check on the caller's one membership, not a role filter
+    // in the query that picks it (resolve-owner-business.ts).
+    expect(sessionTable("business_staff").in).not.toHaveBeenCalled();
   });
 });
 

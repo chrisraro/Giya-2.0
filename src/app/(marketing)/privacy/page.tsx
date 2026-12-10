@@ -21,9 +21,12 @@ export const metadata: Metadata = {
 //     (src/features/account/server/export.ts).
 //   * "Deleting your account" describes src/features/account/server/
 //     delete-account.ts step for step, INCLUDING what is kept. It says the
-//     receipt photos stay and that a social sign-in record still holds an email
-//     address, because both are true today; softening either would make this
-//     page promise an erasure the code does not perform.
+//     receipt photos are deleted (step 2b) and that a Google or Facebook link
+//     is removed (the `anonymize_auth_user` RPC, migration 0088). The second
+//     is worded as "can take a few days" on purpose: the code ships before
+//     0088 is applied, and until then that step is skipped and the migration's
+//     backfill does it. Do not tighten that sentence to "immediately" without
+//     checking the function exists on the live database.
 //
 // A material change here means bumping LEGAL_PAGE_VERSIONS.privacy in
 // src/features/identity/consents.ts, which is the version a new account's
@@ -140,15 +143,18 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-on-surface">We erase</strong> your name, phone number, photo, city and birthday
             from your profile, turn off all of your notification and marketing preferences, and delete your
-            registered devices, your favorites and your notifications. We replace your email address in our sign-in
-            system with a placeholder that cannot receive mail.
+            registered devices, your favorites and your notifications. We delete the receipt photos you
+            submitted. We replace your email address in our sign-in system with a placeholder that cannot receive
+            mail, and we remove your password and your signed-in sessions. If you signed up with Google or
+            Facebook, we also remove the link to that account and the details the provider gave us; that last step
+            can take a few days to finish.
           </li>
           <li>
             <strong className="text-on-surface">We keep, without your name,</strong> your points history, your
-            reward claims, your loyalty card progress and your receipts, including the receipt photos. Points live
-            in an append-only ledger that keeps our financial records and each business&apos;s records accurate, and
-            receipts are the evidence behind those points, so these records are disconnected from your identity
-            instead of being erased. Any unused points and unclaimed rewards are lost.
+            reward claims, your loyalty card progress and the details read from your receipts, such as the
+            business, date and total. Points live in an append-only ledger that keeps our financial records and
+            each business&apos;s records accurate, and those receipt details are the evidence behind the points, so
+            these records are disconnected from your identity instead of being erased. Any unused points and unclaimed rewards are lost.
           </li>
           <li>
             <strong className="text-on-surface">We keep</strong> the record that you accepted our terms and this
@@ -157,8 +163,6 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-on-surface">You cannot sign in again.</strong> You are signed out, and the
             sign-in record is permanently disabled rather than removed, so that the kept records above stay intact.
-            If you signed up with Google or Facebook, that disabled record still holds the email address the
-            provider gave us; email teamocsph@gmail.com and we will erase it.
           </li>
         </ul>
         <p>

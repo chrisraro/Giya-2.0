@@ -87,3 +87,30 @@ describe("privacy policy: export and deletion", () => {
     expect(text).toMatch(/team of a business/);
   });
 });
+
+// Deletion now removes two things this page used to say it kept. Both
+// sentences are claims about src/features/account/server/delete-account.ts.
+describe("what deletion removes since 0088", () => {
+  const deletionText = (): string => {
+    render(<PrivacyPage />);
+    const heading = screen.getByRole("heading", { name: "Deleting your account" });
+    return heading.closest("section")?.textContent ?? "";
+  };
+
+  it("CRITICAL: says the receipt photos are deleted, and no longer that they are kept", () => {
+    const text = deletionText();
+
+    expect(text).toMatch(/delete the receipt photos/i);
+    expect(text).not.toMatch(/including the receipt photos/i);
+  });
+
+  it("CRITICAL: says a Google or Facebook link is removed, without promising it is instant", () => {
+    // The RPC that does it (migration 0088) is applied after the code ships;
+    // until then the step is skipped and backfilled.
+    const text = deletionText();
+
+    expect(text).toMatch(/remove the link to that account/i);
+    expect(text).toMatch(/can take a few days/i);
+    expect(text).not.toMatch(/still holds the email address/i);
+  });
+});

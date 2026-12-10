@@ -73,11 +73,11 @@ export function DeleteAccountSection() {
         <ul className="list-disc space-y-1 pl-5 text-body-s text-on-surface-variant">
           <li>
             We erase your name, phone number, photo, city and birthday, and remove your devices,
-            favorites and notifications.
+            favorites, notifications and the receipt photos you submitted.
           </li>
           <li>
-            Your points history and receipts are kept without your name, because businesses and our
-            own records rely on them staying accurate. Any unused points and unclaimed rewards are
+            Your points history and the details read from your receipts are kept without your name,
+            because businesses and our own records rely on them staying accurate. Any unused points and unclaimed rewards are
             lost.
           </li>
           <li>The record that you accepted our terms and privacy policy is kept.</li>

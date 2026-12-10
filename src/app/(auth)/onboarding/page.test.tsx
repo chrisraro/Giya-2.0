@@ -15,7 +15,8 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   completeConsumerOnboarding: vi.fn(),
-  recordLegalAcceptance: vi.fn(),
+  replace: vi.fn(),
+  resolveLegalAcceptance: vi.fn(),
   // Stands in for ref_cities. Deliberately includes a city that is NOT one of
   // the six the wizard used to hardcode, so a regression back to a literal
   // list fails here instead of shipping.
@@ -25,12 +26,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
 
 vi.mock("@/features/identity/actions", () => ({
   completeConsumerOnboarding: mocks.completeConsumerOnboarding,
-  recordLegalAcceptance: mocks.recordLegalAcceptance,
+  resolveLegalAcceptance: mocks.resolveLegalAcceptance,
 }));
 
 // The city step reads ref_cities through the browser client now, so the list
@@ -54,9 +55,8 @@ const OnboardingPage = (await import("./page")).default;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.sessionStorage.clear();
   mocks.completeConsumerOnboarding.mockResolvedValue({ ok: true });
-  mocks.recordLegalAcceptance.mockResolvedValue({ ok: true });
+  mocks.resolveLegalAcceptance.mockResolvedValue({ needsAcceptance: false });
 });
 
 /** Walks the wizard to its last step by clicking Continue. */
@@ -100,46 +100,38 @@ describe("the steps", () => {
   });
 });
 
-// The sign-up checkbox is ticked before a session exists on two of the three
-// paths (email confirmation, OAuth). This is the first signed-in page a new
-// consumer reaches, so it is where the tick becomes a `user_consents` row.
-describe("recording the terms and privacy acceptance", () => {
-  const KEY = "giya.pending-legal-acceptance";
-
-  it("CRITICAL: writes the record for a tick carried across the OAuth round trip, then drops the marker", async () => {
-    window.sessionStorage.setItem(KEY, JSON.stringify({ terms: 1, privacy: 1, accepted_at: "x" }));
+// /auth/callback and the sign-in pages settle the terms acceptance for every
+// new session. This page is the backstop for a session older than that check,
+// and the one screen an un-onboarded account cannot avoid.
+describe("the terms and privacy acceptance backstop", () => {
+  it("CRITICAL: sends an account with nothing on record to be asked, and back here after", async () => {
+    mocks.resolveLegalAcceptance.mockResolvedValue({ needsAcceptance: true });
 
     render(<OnboardingPage />);
 
     await waitFor(() =>
-      expect(mocks.recordLegalAcceptance).toHaveBeenCalledWith({ confirmedInBrowser: true }),
-    );
-    await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
-  });
-
-  it("CRITICAL: claims no tick it did not see", async () => {
-    // No marker: the server decides from what sign-up stamped on the account,
-    // and writes nothing for an account that never met the checkbox.
-    render(<OnboardingPage />);
-
-    await waitFor(() =>
-      expect(mocks.recordLegalAcceptance).toHaveBeenCalledWith({ confirmedInBrowser: false }),
+      expect(mocks.replace).toHaveBeenCalledWith("/accept-terms?next=%2Fonboarding"),
     );
   });
 
-  it("keeps the marker when the write fails, so the next visit can try again", async () => {
-    window.sessionStorage.setItem(KEY, JSON.stringify({ terms: 1, privacy: 1, accepted_at: "x" }));
-    mocks.recordLegalAcceptance.mockResolvedValue({ ok: false, message: "nope" });
-
+  it("leaves an account alone when its acceptance is on record", async () => {
     render(<OnboardingPage />);
 
-    await waitFor(() => expect(mocks.recordLegalAcceptance).toHaveBeenCalled());
-    expect(window.sessionStorage.getItem(KEY)).not.toBeNull();
+    await waitFor(() => expect(mocks.resolveLegalAcceptance).toHaveBeenCalledTimes(1));
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 
-  it("never blocks the wizard: a thrown write leaves onboarding usable", async () => {
+  it("checks once per visit, not once per render", async () => {
+    render(<OnboardingPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("radio", { name: /Cebu/ });
+
+    expect(mocks.resolveLegalAcceptance).toHaveBeenCalledTimes(1);
+  });
+
+  it("never blocks the wizard: a thrown check leaves onboarding usable", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.recordLegalAcceptance.mockRejectedValue(new Error("Failed to fetch"));
+    mocks.resolveLegalAcceptance.mockRejectedValue(new Error("Failed to fetch"));
 
     render(<OnboardingPage />);
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));

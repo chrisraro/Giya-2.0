@@ -1,6 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import {
+  LEGAL_ACCEPTANCE_COOKIE,
+  LEGAL_ACCEPTANCE_COOKIE_PATH,
+  isCurrentLegalAcceptanceClaim,
+  legalAcceptanceUrl,
+} from "@/features/identity/consents";
 import { registerDevice } from "@/features/identity/server/devices";
+import { requestIp, settleLegalAcceptance } from "@/features/identity/server/legal-acceptance";
 import { createClient } from "@/lib/supabase/server";
 import { getSafeRedirect } from "@/lib/auth/safe-redirect";
 
@@ -96,7 +103,51 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      return NextResponse.redirect(`${origin}${next}`);
+      // TERMS AND PRIVACY ACCEPTANCE. This is the first authenticated moment
+      // for every route that could not write `user_consents` at sign-up: an
+      // emailed confirmation link (the tick rides on the account) and a Google
+      // or Facebook round trip (the tick rides in a cookie the sign-up pages
+      // set, see consents.ts). With either, the rows are written here.
+      //
+      // With NEITHER and nothing on record, the person is sent to be asked
+      // instead of being recorded as having agreed: a first-time social sign-in
+      // from a login page created an account without ever showing the
+      // checkbox. `next` rides along so they land where they were going.
+      //
+      // Admin destinations are left alone: that branch has just proved a
+      // platform admin, and the admin console is not a consumer surface.
+      //
+      // A failure in here must not cost a working sign-in, for the same reason
+      // as the device write above. Unknown is let through; the next sign-in
+      // settles it.
+      let destination = next;
+      if (!next.startsWith("/admin")) {
+        try {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          if (user) {
+            const outcome = await settleLegalAcceptance(supabase, user, {
+              claimedInBrowser: isCurrentLegalAcceptanceClaim(
+                request.cookies.get(LEGAL_ACCEPTANCE_COOKIE)?.value,
+              ),
+              ip: await requestIp(),
+            });
+            if (outcome === "needs_asking") destination = legalAcceptanceUrl(next);
+          }
+        } catch (thrown) {
+          console.error("[identity] legal acceptance threw after code exchange", thrown);
+        }
+      }
+
+      const response = NextResponse.redirect(`${origin}${destination}`);
+      // One use. Whatever was decided above, the claim must not still be in
+      // this browser for the next person who signs in on it.
+      response.cookies.set(LEGAL_ACCEPTANCE_COOKIE, "", {
+        path: LEGAL_ACCEPTANCE_COOKIE_PATH,
+        maxAge: 0,
+      });
+      return response;
     }
   }
 

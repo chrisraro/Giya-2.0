@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
 // are covered in features/businesses/settings/settings.test.ts. Here it is a
 // seam, so what gets asserted is which business id and which seven rows
 // registration hands it.
+// actions.ts now reaches ./server/legal-acceptance, a server-only module.
+vi.mock("server-only", () => ({}));
 vi.mock("@/features/businesses/settings/server/repo", () => ({
   updateBusinessOpeningHours: mocks.updateBusinessOpeningHours,
 }));

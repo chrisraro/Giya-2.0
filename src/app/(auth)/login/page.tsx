@@ -8,7 +8,8 @@ import { AuthCard } from "@/components/auth/auth-card";
 import { SocialButtons } from "@/components/auth/social-buttons";
 import { PasswordField } from "@/components/auth/password-field";
 import { Captcha, CAPTCHA_ENABLED } from "@/components/auth/captcha";
-import { registerCurrentDevice } from "@/features/identity/actions";
+import { registerCurrentDevice, resolveLegalAcceptance } from "@/features/identity/actions";
+import { dropCarriedLegalAcceptance, legalAcceptanceUrl } from "@/features/identity/consents";
 import { TextField } from "@/components/ui/text-field";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
@@ -148,7 +149,21 @@ function LoginPageInner() {
         console.error("[identity] device registration threw during sign-in", thrown);
       }
 
-      router.push(next);
+      // A password sign-in never passes through /auth/callback, so this is
+      // where an account with no terms acceptance on record is found: every
+      // account older than the sign-up checkbox, once. Same shape as the
+      // device write - awaited so the navigation cannot cancel it, and caught
+      // so a failed check cannot strand a signed-in person here. A failure
+      // means "not asked this time", never "recorded".
+      let destination = next;
+      try {
+        const { needsAcceptance } = await resolveLegalAcceptance();
+        if (needsAcceptance) destination = legalAcceptanceUrl(next);
+      } catch (thrown) {
+        console.error("[identity] legal acceptance check threw during sign-in", thrown);
+      }
+
+      router.push(destination);
     } finally {
       setSubmitting(false);
     }
@@ -156,6 +171,11 @@ function LoginPageInner() {
 
   async function handleSocial(provider: SocialProvider) {
     setSocialError("");
+    // This page has no checkbox, so nothing it starts may arrive at the
+    // callback claiming one was ticked - not even a tick somebody else left in
+    // this browser on /signup a few minutes ago. A first-time account created
+    // from here is asked on arrival instead.
+    dropCarriedLegalAcceptance();
     const supabase = createClient();
     const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/$/, "");
     const { error } = await supabase.auth.signInWithOAuth({
