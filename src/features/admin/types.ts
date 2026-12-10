@@ -346,6 +346,19 @@ export interface AdminConsumerItem {
   joinedAt: string;
   isSuspended: boolean;
   suspendedReason: string | null;
+  /**
+   * Where this consumer holds a points record, for the adjustment control.
+   * Null means the read failed, which is not the same as "nowhere" (`[]`).
+   */
+  pointsBusinesses: AdminPointsBusiness[] | null;
+}
+
+/** One `business_customers` row: the pair `admin_adjust_points` (0086) locks. */
+export interface AdminPointsBusiness {
+  businessId: string;
+  businessName: string;
+  /** The cached balance at read time. The RPC re-reads it under the row lock. */
+  pointsBalance: number;
 }
 
 // ---------------------------------------------------------------------------

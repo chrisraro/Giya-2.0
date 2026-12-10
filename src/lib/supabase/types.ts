@@ -2796,6 +2796,56 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_adjust_points: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_consumer_id: string
+          p_delta: number
+          p_reason: string
+          p_request_id: string
+        }
+        Returns: Json
+      }
+      admin_search_consumers_by_email: {
+        Args: { p_limit?: number; p_query: string }
+        Returns: {
+          email: string
+          id: string
+        }[]
+      }
+      admin_approve_business: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_reason: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
+      admin_create_business: {
+        Args: {
+          p_actor_id: string
+          p_business_type_id: string
+          p_city_id?: string
+          p_name: string
+          p_owner_email: string
+          p_slug: string
+        }
+        Returns: {
+          business_id: string
+          business_name: string
+        }[]
+      }
+      admin_close_business: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_reason: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
       activate_business: {
         Args: {
           p_actor_id: string
@@ -2839,6 +2889,7 @@ export type Database = {
         Returns: number
       }
       cancel_claim: { Args: { p_claim_id: string }; Returns: undefined }
+      anonymize_auth_user: { Args: { p_user_id: string }; Returns: Json }
       claim_reward: { Args: { p_reward_id: string }; Returns: string }
       clawback_receipt_points: {
         Args: {

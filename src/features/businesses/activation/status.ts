@@ -12,14 +12,19 @@ import type { BusinessStatus } from "./types";
 //   pending_verification -> draft        reject_business_verification
 //   active -> suspended                  doc 31 s4 (admin surface not built yet)
 //   suspended -> active                  0033 notes reinstatement (not built yet)
-// Deliberately absent: draft -> active (the review round is the gate), anything
-// into pending_verification except from draft (a suspended tenant is reinstated,
-// not resubmitted), and any edge into or out of 'closed' (0033: closure is a
-// data-retention flow, not a status write; terminal here until that is specced).
+//   active -> closed                     admin_close_business (0085)
+// Deliberately absent: draft -> active as a table edge (the review round is the
+// gate; 0085's admin_approve_business fast-tracks a draft by taking BOTH edges
+// in one transaction and auditing that it did), anything into
+// pending_verification except from draft (a suspended tenant is reinstated, not
+// resubmitted), suspended -> closed (closing restores the owner's portal access,
+// so it must not be a way around a sanction: reinstate first), and any edge out
+// of 'closed'. Closing hides the shop and keeps its data; there is no reopen
+// until one is specced, and the admin screen says so.
 export const BUSINESS_TRANSITIONS: Record<BusinessStatus, readonly BusinessStatus[]> = {
   draft: ["pending_verification"],
   pending_verification: ["active", "draft"],
-  active: ["suspended"],
+  active: ["suspended", "closed"],
   suspended: ["active"],
   closed: [],
 };

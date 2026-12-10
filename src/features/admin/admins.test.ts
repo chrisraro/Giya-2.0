@@ -43,6 +43,8 @@ interface AdminRow {
 interface WorldOptions {
   admins?: AdminRow[];
   auditError?: { message: string } | null;
+  /** What a `platform_admins` update answers, e.g. 0089's trigger refusing. */
+  updateError?: { message: string; code?: string } | null;
   /** The account `find_auth_user_by_email` resolves, or null for no match. */
   rpcUser?: { id: string; email: string } | null;
   profiles?: Array<{ id: string; display_name: string }>;
@@ -86,6 +88,7 @@ function createWorld(options: WorldOptions = {}) {
         return { data: null, error: null };
       }
       if (op.op === "update") {
+        if (options.updateError != null) return { data: null, error: options.updateError };
         for (const row of admins) {
           if (matches({ ...row }, op)) Object.assign(row, op.values);
         }
@@ -365,6 +368,44 @@ describe("changeAdminRole", () => {
     expect(world.find(SECOND)?.role).toBe("admin");
   });
 
+  // 0089: two super_admins demoting each other at the same instant both pass
+  // the app's read-then-write guard. The trigger serialises them and refuses the
+  // second; the admin must see the same refusal the pre-check gives, not a
+  // generic "could not be saved".
+  it("reports LAST_SUPER_ADMIN when the database trigger is the one that refuses", async () => {
+    const world = createWorld({
+      admins: [adminRow(ROOT, "super_admin"), adminRow(SECOND, "super_admin")],
+      updateError: { code: "P0001", message: "LAST_SUPER_ADMIN" },
+    });
+
+    const outcome = await changeAdminRole(
+      { userId: SECOND, role: "admin", reason: REASON, ...actor },
+      world.deps,
+    );
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: "LAST_SUPER_ADMIN",
+      message: expect.stringContaining("last active super admin"),
+    });
+    expect(world.find(SECOND)?.role).toBe("super_admin");
+    expect(world.auditRows()).toEqual([]);
+  });
+
+  it("keeps any other failed write as WRITE_FAILED", async () => {
+    // Mutant: mapping every update error to LAST_SUPER_ADMIN would tell an
+    // admin to promote someone when the database was simply unreachable.
+    const world = createWorld({ updateError: { message: "connection reset" } });
+
+    const outcome = await changeAdminRole(
+      { userId: SUPPORT, role: "admin", reason: REASON, ...actor },
+      world.deps,
+    );
+
+    expect(outcome).toMatchObject({ ok: false, code: "WRITE_FAILED" });
+    expect(world.auditRows()).toEqual([]);
+  });
+
   it("puts the role back when the audit row cannot be written", async () => {
     const world = createWorld({ auditError: { message: "audit down" } });
 
@@ -457,6 +498,22 @@ describe("setAdminActive", () => {
 
     expect(outcome).toEqual({ ok: true });
     expect(world.find(SECOND)?.is_active).toBe(false);
+  });
+
+  it("reports LAST_SUPER_ADMIN when the database trigger refuses a deactivation", async () => {
+    const world = createWorld({
+      admins: [adminRow(ROOT, "super_admin"), adminRow(SECOND, "super_admin")],
+      updateError: { code: "P0001", message: "LAST_SUPER_ADMIN" },
+    });
+
+    const outcome = await setAdminActive(
+      { userId: SECOND, active: false, reason: REASON, ...actor },
+      world.deps,
+    );
+
+    expect(outcome).toMatchObject({ ok: false, code: "LAST_SUPER_ADMIN" });
+    expect(world.find(SECOND)?.is_active).toBe(true);
+    expect(world.auditRows()).toEqual([]);
   });
 
   it("puts the flag back when the audit row cannot be written", async () => {

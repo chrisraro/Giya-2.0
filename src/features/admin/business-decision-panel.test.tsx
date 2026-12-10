@@ -5,19 +5,27 @@ const mocks = vi.hoisted(() => ({
   approve: vi.fn(),
   sendBack: vi.fn(),
   remove: vi.fn(),
+  close: vi.fn(),
 }));
 
 vi.mock("./business-actions", () => ({
   approveBusinessAction: mocks.approve,
   sendBusinessBackAction: mocks.sendBack,
   deleteBusinessAction: mocks.remove,
+  closeBusinessAction: mocks.close,
 }));
 
 import { BusinessDecisionPanel } from "./business-decision-panel";
 
-function renderPanel() {
+function renderPanel(status?: string) {
   render(
-    <BusinessDecisionPanel businessId="biz-1" businessName="Star Cafe" canAct earningRule={null} />,
+    <BusinessDecisionPanel
+      businessId="biz-1"
+      businessName="Star Cafe"
+      canAct
+      earningRule={null}
+      {...(status === undefined ? {} : { status })}
+    />,
   );
 }
 
@@ -66,5 +74,53 @@ describe("BusinessDecisionPanel", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("You do not have permission.");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  // 0085. Closing is only a legal move from `active` (activation/status.ts), so
+  // the control is offered there and nowhere else.
+  describe("close business", () => {
+    it.each([undefined, "draft", "pending_verification", "suspended", "closed"])(
+      "is not offered for a business whose status is %s",
+      (status) => {
+        renderPanel(status);
+        expect(screen.queryByRole("button", { name: "Close business" })).not.toBeInTheDocument();
+      },
+    );
+
+    it("says plainly what closing does before the admin confirms", () => {
+      renderPanel("active");
+      fireEvent.click(screen.getByRole("button", { name: "Close business" }));
+
+      // Hidden from customers, nothing deleted, and no way back.
+      expect(screen.getByText(/disappears from customers/i)).toBeInTheDocument();
+      expect(screen.getByText(/balances .* are kept/i)).toBeInTheDocument();
+      expect(screen.getByText(/cannot be reopened/i)).toBeInTheDocument();
+    });
+
+    it("closes with the typed reason and shows the confirmation", async () => {
+      mocks.close.mockResolvedValue({ ok: true, message: "Closed. No longer shown to customers." });
+
+      renderPanel("active");
+      decide("Close business", "Owner confirmed the shop shut in November.");
+
+      expect(await screen.findByRole("status")).toHaveTextContent("Closed. No longer shown to customers.");
+      expect(mocks.close).toHaveBeenCalledWith({
+        businessId: "biz-1",
+        reason: "Owner confirmed the shop shut in November.",
+      });
+    });
+
+    it("shows 'not available yet' as an alert when the migration is not applied", async () => {
+      mocks.close.mockResolvedValue({
+        ok: false,
+        code: "NOT_AVAILABLE_YET",
+        message: "Closing a business is not available yet.",
+      });
+
+      renderPanel("active");
+      decide("Close business", "Owner confirmed the shop shut in November.");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Closing a business is not available yet.");
+    });
   });
 });

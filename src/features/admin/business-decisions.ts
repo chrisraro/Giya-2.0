@@ -26,6 +26,13 @@ import { reasonProblem } from "./presenter";
 // `businesses` status and the audit row in ONE transaction, so this layer never
 // has to choose between a false audit row and an unaudited action.
 //
+// 0085 restores that claim for approval, which had drifted from it: the app
+// had grown a fast-track around `activate_business` (direct status writes and
+// a default-rule insert, none audited). `admin_approve_business` does all of
+// it in one transaction, and `admin_close_business` is the first writer of
+// `closed`. The old approval survives only as `activateBusinessLegacy`, for
+// the window before the migration is applied.
+//
 // It owns exactly three things: the service-role client (0033 grants EXECUTE to
 // `service_role` alone, because no client role may write `businesses.status` at
 // all any more), an early reason check so a blank one never reaches SQL, and
@@ -44,7 +51,9 @@ export type BusinessDecisionErrorCode =
   | "INVALID_STATE"
   | "NO_EARNING_RULE"
   | "WRITE_FAILED"
-  | "DEPENDENCY_UNAVAILABLE";
+  | "DEPENDENCY_UNAVAILABLE"
+  // The RPC a decision needs is in a migration that has not been applied yet.
+  | "NOT_AVAILABLE_YET";
 
 export type BusinessDecisionOutcome =
   | { ok: true }
@@ -136,6 +145,74 @@ export async function activateBusiness(
 
   const reason = checkReason(input.reason);
   if (!reason.ok) return fail("REASON_REQUIRED", reason.message);
+
+  // 0085: one SECURITY DEFINER call holds the fast-track from draft, the
+  // default earning rule, the verification round, the status and the audit row
+  // in a single transaction. That is what the legacy path below could not do:
+  // its direct status writes and its points_rules insert left no audit row.
+  const { error } = await deps.supabase.rpc("admin_approve_business", {
+    p_business_id: input.businessId,
+    p_actor_id: input.actorId,
+    p_reason: reason.reason,
+    p_request_id: input.requestId,
+  });
+
+  if (error === null) return { ok: true };
+
+  // ONLY a missing function falls back. The migration is applied after this
+  // code deploys, and until then approval must keep working as it does today.
+  // Any refusal the RPC itself raised is final: re-running a refused approval
+  // through the unaudited path is exactly what 0085 exists to stop.
+  if (isMissingRpc(error)) return activateBusinessLegacy(input, reason.reason, deps);
+
+  const message = error.message ?? "";
+  if (message.includes("APPROVAL_REASON_REQUIRED")) {
+    return fail("REASON_REQUIRED", "A reason is required. It is recorded in the audit log.");
+  }
+  if (message.includes("APPROVAL_FORBIDDEN")) {
+    return fail("FORBIDDEN", "Your admin access could not be confirmed. Sign in again.");
+  }
+  if (message.includes("BUSINESS_NOT_FOUND")) {
+    return fail("NOT_FOUND", "That business no longer exists.");
+  }
+  if (message.includes("APPROVAL_NO_EARNING_RULE")) {
+    // The RPC provisions the default rule when there is none. It raises this
+    // only when the merchant HAS an active base rule that cannot award points
+    // (a rate left blank), and overwriting their setup is not an admin's call.
+    return fail(
+      "NO_EARNING_RULE",
+      "This business has an earning rule that is not finished, so its receipts would award nothing. Ask the owner to complete it, then approve.",
+    );
+  }
+  if (message.includes("APPROVAL_INVALID_STATE")) {
+    return fail("INVALID_STATE", NOT_AWAITING_REVIEW);
+  }
+  console.error("[admin/business-decisions] approval failed", error);
+  return fail("WRITE_FAILED", "The approval did not go through. Nothing was changed.");
+}
+
+/**
+ * PostgREST answers PGRST202 when a function is not in its schema cache and
+ * Postgres answers 42883 when it is not in the catalog. Either means "0085 is
+ * not applied yet", never "the RPC refused".
+ */
+function isMissingRpc(error: { code?: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883";
+}
+
+/**
+ * The pre-0085 approval, kept VERBATIM for the window between this code
+ * deploying and the migration being applied. Its fast-track status writes and
+ * its default-rule insert are unaudited and not transactional; that is the
+ * defect `admin_approve_business` fixes, so nothing new may be added here and
+ * this function is deleted once 0085 is live.
+ */
+async function activateBusinessLegacy(
+  input: BusinessDecisionInput,
+  trimmedReason: string,
+  deps: BusinessDecisionDeps,
+): Promise<BusinessDecisionOutcome> {
+  const reason = { reason: trimmedReason };
 
   let { error } = await deps.supabase.rpc("activate_business", {
     p_business_id: input.businessId,
@@ -304,6 +381,71 @@ export async function rejectBusinessVerification(
   }
 
   return { ok: true };
+}
+
+/**
+ * Close a business for good: `active` to `closed` (businesses/activation/status.ts).
+ *
+ * CLOSING HIDES, IT DOES NOT DELETE. Every consumer read filters
+ * `status = 'active'`, so the shop leaves the scan chooser, /home and
+ * /b/[slug] the moment this returns. The ledger, balances, receipts and staff
+ * are untouched, and the owner keeps portal access (the portal layout treats
+ * `closed` as the merchant's own end state, unlike `suspended`). Erasing data
+ * is `purgeBusiness`, a different action with a different guard.
+ *
+ * THERE IS NO WAY BACK. The lifecycle table has no edge out of `closed`, and
+ * the screen that calls this says so before the admin confirms.
+ *
+ * Unlike approval there is no legacy path to fall back to: nothing could set
+ * `closed` before 0085. Until the migration is applied this returns
+ * NOT_AVAILABLE_YET rather than writing the status directly, which would be
+ * the same unaudited write 0085 removes from approval.
+ */
+export async function closeBusiness(
+  input: BusinessDecisionInput,
+  deps: BusinessDecisionDeps | null = defaultBusinessDecisionDeps(),
+): Promise<BusinessDecisionOutcome> {
+  if (deps === null) {
+    return fail("DEPENDENCY_UNAVAILABLE", "This action is not available right now.");
+  }
+
+  const reason = checkReason(input.reason);
+  if (!reason.ok) return fail("REASON_REQUIRED", reason.message);
+
+  const { error } = await deps.supabase.rpc("admin_close_business", {
+    p_business_id: input.businessId,
+    p_actor_id: input.actorId,
+    p_reason: reason.reason,
+    p_request_id: input.requestId,
+  });
+
+  if (error === null) return { ok: true };
+
+  if (isMissingRpc(error)) {
+    return fail(
+      "NOT_AVAILABLE_YET",
+      "Closing a business is not available yet. The database update that adds it has not been applied. Nothing was changed.",
+    );
+  }
+
+  const message = error.message ?? "";
+  if (message.includes("CLOSURE_REASON_REQUIRED")) {
+    return fail("REASON_REQUIRED", "A reason is required. It is recorded in the audit log.");
+  }
+  if (message.includes("CLOSURE_FORBIDDEN")) {
+    return fail("FORBIDDEN", "Your admin access could not be confirmed. Sign in again.");
+  }
+  if (message.includes("BUSINESS_NOT_FOUND")) {
+    return fail("NOT_FOUND", "That business no longer exists.");
+  }
+  if (message.includes("CLOSURE_INVALID_STATE")) {
+    return fail(
+      "INVALID_STATE",
+      "Only an active business can be closed. This one is not active; refresh the list.",
+    );
+  }
+  console.error("[admin/business-decisions] closure failed", error);
+  return fail("WRITE_FAILED", "That did not go through. Nothing was changed.");
 }
 
 /**

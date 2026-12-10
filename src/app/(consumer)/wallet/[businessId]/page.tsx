@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/consumer/empty-state";
+import { ledgerTypeLabel } from "@/features/rewards/ledger-label";
 import { listMyLedger } from "@/features/rewards/server/repo";
 import { listActiveBusinesses } from "@/features/businesses/server/public-repo";
 
@@ -74,7 +75,7 @@ export default async function WalletBusinessPage({
                           : "bg-error-container text-on-error-container"
                       }
                     >
-                      {tx.type.toUpperCase()}
+                      {ledgerTypeLabel(tx.type, tx.points)}
                     </Badge>
                     <span className="text-label-s text-on-surface-variant">
                       {new Date(tx.createdAt).toLocaleDateString("en-PH", {

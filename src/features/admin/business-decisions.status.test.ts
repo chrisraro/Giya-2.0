@@ -9,6 +9,10 @@ import type { Database } from "@/lib/supabase/types";
 
 import { activateBusiness } from "./business-decisions";
 
+// THE LEGACY PATH. Since 0085 activateBusiness calls admin_approve_business
+// first and only reaches the code under test here when that RPC is missing
+// (migration not applied yet), which is what the fake answers below.
+//
 // The fast-track writes in activateBusiness are compare-and-set on
 // businesses.status (businesses/activation/status.ts is the table). A tenant
 // that is NOT in the expected from-state must be left alone and reported as
@@ -39,9 +43,16 @@ function world(opts: {
   const updates: UpdateCall[] = [];
   const inserts: unknown[] = [];
   let rpcIndex = 0;
+  let legacyCalls = 0;
 
   const supabase = {
-    rpc: vi.fn(async () => {
+    rpc: vi.fn(async (name?: string) => {
+      // 0085 is not applied in this world, so the legacy path runs. This call
+      // does not consume a scripted answer.
+      if (name === "admin_approve_business") {
+        return { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
+      }
+      legacyCalls += 1;
       const error = opts.rpc[Math.min(rpcIndex, opts.rpc.length - 1)] ?? null;
       rpcIndex += 1;
       return { data: null, error };
@@ -77,6 +88,8 @@ function world(opts: {
     updates,
     inserts,
     rpc: supabase.rpc,
+    /** Calls to activate_business only; the missing-RPC probe is not counted. */
+    legacyCalls: () => legacyCalls,
     status: () => status,
     setStatus: (next: string) => {
       status = next;
@@ -109,7 +122,7 @@ describe("activateBusiness fast-track is compare-and-set", () => {
       expect(outcome.code).toBe("INVALID_STATE");
       expect(w.status()).toBe(status);
       // No second activation attempt after the lost compare-and-set.
-      expect(w.rpc).toHaveBeenCalledTimes(1);
+      expect(w.legacyCalls()).toBe(1);
     },
   );
 
@@ -120,7 +133,7 @@ describe("activateBusiness fast-track is compare-and-set", () => {
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.code).toBe("INVALID_STATE");
-    expect(w.rpc).toHaveBeenCalledTimes(2);
+    expect(w.legacyCalls()).toBe(2);
   });
 
   it("direct activation fallback is guarded on pending_verification", async () => {
@@ -140,10 +153,12 @@ describe("activateBusiness fast-track is compare-and-set", () => {
     // Another admin suspends the tenant between the submit step and the fallback.
     const realRpc = w.rpc.getMockImplementation()!;
     let n = 0;
-    w.rpc.mockImplementation(async () => {
-      n += 1;
-      if (n === 2) w.setStatus("suspended");
-      return realRpc();
+    w.rpc.mockImplementation(async (name?: string) => {
+      if (name === "activate_business") {
+        n += 1;
+        if (n === 2) w.setStatus("suspended");
+      }
+      return realRpc(name);
     });
 
     const outcome = await activateBusiness(INPUT, w.deps);

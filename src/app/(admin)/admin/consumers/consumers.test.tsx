@@ -34,12 +34,18 @@ const ITEM = {
   joinedAt: "2026-07-02T00:00:00.000Z",
   isSuspended: false,
   suspendedReason: null,
+  pointsBusinesses: [],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.resolveAdminContext.mockResolvedValue({ userId: "admin-1", displayName: "Admin", role: "admin" });
-  mocks.searchConsumers.mockResolvedValue({ items: [ITEM], query: "ana", tooShort: false });
+  mocks.searchConsumers.mockResolvedValue({
+    items: [ITEM],
+    query: "ana",
+    tooShort: false,
+    partialEmail: true,
+  });
 });
 
 describe("AdminConsumersPage", () => {
@@ -58,6 +64,7 @@ describe("AdminConsumersPage", () => {
       items: [ITEM],
       query: "ana",
       tooShort: false,
+      partialEmail: true,
       canAct: true,
       unavailable: false,
     });

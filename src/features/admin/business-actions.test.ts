@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   rejectBusinessVerification: vi.fn(),
   purgeBusiness: vi.fn(),
   purgeAllBusinesses: vi.fn(),
+  closeBusiness: vi.fn(),
   createBusinessWithOwner: vi.fn(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock("./business-decisions", () => ({
   rejectBusinessVerification: mocks.rejectBusinessVerification,
   purgeBusiness: mocks.purgeBusiness,
   purgeAllBusinesses: mocks.purgeAllBusinesses,
+  closeBusiness: mocks.closeBusiness,
 }));
 
 vi.mock("./business-create", () => ({
@@ -35,6 +37,7 @@ vi.mock("./business-create", () => ({
 
 import {
   approveBusinessAction,
+  closeBusinessAction,
   createBusinessAction,
   deleteBusinessAction,
   purgeAllBusinessesAction,
@@ -55,6 +58,7 @@ beforeEach(() => {
     mocks.rejectBusinessVerification,
     mocks.purgeBusiness,
     mocks.purgeAllBusinesses,
+    mocks.closeBusiness,
   ]) {
     fn.mockResolvedValue({ ok: true });
   }
@@ -97,6 +101,51 @@ describe("go-live decisions follow the consequence ladder", () => {
   it.each(["admin", "super_admin"] as const)("lets %s approve", async (role) => {
     signInAs(role);
     await expect(approveBusinessAction(decision)).resolves.toMatchObject({ ok: true });
+  });
+});
+
+// 0085: closing hides a shop from customers for good, so it follows the same
+// decider rule as approving one (admin or super_admin; support is read-only).
+describe("closeBusinessAction", () => {
+  it("refuses read-only support without calling the RPC layer", async () => {
+    signInAs("support");
+    await expect(closeBusinessAction(decision)).resolves.toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(mocks.closeBusiness).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "super_admin"] as const)("lets %s close, as the session's own id", async (role) => {
+    signInAs(role);
+    const result = await closeBusinessAction({ ...decision, actorId: "someone-else" });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(result.message).toMatch(/no longer shown to customers/i);
+    expect(mocks.closeBusiness).toHaveBeenCalledWith(
+      expect.objectContaining({ businessId: BUSINESS_ID, actorId: "admin-1", reason: "Duplicate listing" }),
+    );
+  });
+
+  it("requires a reason", async () => {
+    signInAs("admin");
+    await expect(closeBusinessAction({ businessId: BUSINESS_ID, reason: "" })).resolves.toMatchObject({
+      ok: false,
+      code: "INVALID_INPUT",
+    });
+    expect(mocks.closeBusiness).not.toHaveBeenCalled();
+  });
+
+  it("passes 'not available yet' through when the migration is not applied", async () => {
+    signInAs("admin");
+    mocks.closeBusiness.mockResolvedValue({
+      ok: false,
+      code: "NOT_AVAILABLE_YET",
+      message: "Closing a business is not available yet.",
+    });
+
+    await expect(closeBusinessAction(decision)).resolves.toEqual({
+      ok: false,
+      code: "NOT_AVAILABLE_YET",
+      message: "Closing a business is not available yet.",
+    });
   });
 });
 

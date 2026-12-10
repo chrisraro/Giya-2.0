@@ -76,6 +76,20 @@ describe("AdminBusinessesScreen", () => {
     );
   });
 
+  it("offers Close business on an active row, beside the Facebook link", () => {
+    render(<AdminBusinessesScreen items={[item({ status: "active" })]} now={NOW} canAct={true} />);
+
+    expect(screen.getByRole("button", { name: "Close business" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Facebook" })).toBeInTheDocument();
+  });
+
+  it("does not offer Close business on a row that is still awaiting review", () => {
+    render(
+      <AdminBusinessesScreen items={[item({ status: "pending_verification" })]} now={NOW} canAct={true} />,
+    );
+    expect(screen.queryByRole("button", { name: "Close business" })).not.toBeInTheDocument();
+  });
+
   it("ages the wait from the submission, not from registration", () => {
     // Registered 2026-07-20, applied 2026-07-29, "now" is 2026-07-30. They have
     // been waiting one day, not ten.

@@ -5,15 +5,28 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { approveBusinessAction, deleteBusinessAction, sendBusinessBackAction } from "./business-actions";
+import {
+  approveBusinessAction,
+  closeBusinessAction,
+  deleteBusinessAction,
+  sendBusinessBackAction,
+} from "./business-actions";
 import type { BusinessActionResult } from "./business-actions";
 import { MAX_REASON_LENGTH, reasonProblem } from "./presenter";
 
-type Decision = "approve" | "send_back" | "delete";
+type Decision = "approve" | "send_back" | "close" | "delete";
 
 const COPY: Record<
   Decision,
-  { label: string; description: string; reasonLabel: string; reasonHint: string; destructive: boolean }
+  {
+    label: string;
+    description: string;
+    reasonLabel: string;
+    reasonHint: string;
+    destructive: boolean;
+    /** Overrides the shared example, which is written for a merchant to read. */
+    placeholder?: string;
+  }
 > = {
   approve: {
     label: "Approve",
@@ -33,6 +46,18 @@ const COPY: Record<
       "THE MERCHANT READS THIS WORD FOR WORD on their dashboard. Write it to them, not about them.",
     destructive: true,
   },
+  // 0085. The description is the whole warning: there is no reopen, so the
+  // three things an admin must know are on screen before they type a reason.
+  close: {
+    label: "Close business",
+    description:
+      "Closes this shop for good. It disappears from customers straight away: it leaves the scan list, the home screen and its public page. Point balances and history are kept, and nothing is deleted. The owner can still sign in to the business portal. A closed business cannot be reopened, so only close a shop that has really shut.",
+    reasonLabel: "Why are you closing this business? Required.",
+    reasonHint:
+      "Internal. Recorded in the audit log against your name. The merchant does not see this.",
+    destructive: true,
+    placeholder: "e.g. Owner confirmed by phone that the shop has shut.",
+  },
   delete: {
     label: "Delete / Purge",
     description:
@@ -49,14 +74,31 @@ export interface BusinessDecisionPanelProps {
   businessName: string;
   canAct: boolean;
   earningRule: string | null;
+  /**
+   * `businesses.status`. Only used to decide whether Close is offered: the
+   * lifecycle allows `closed` from `active` alone, and a control the database
+   * will refuse is a control that should not be on the row.
+   */
+  status?: string;
 }
+
+const ACTIONS: Record<Decision, () => (input: unknown) => Promise<BusinessActionResult>> = {
+  approve: () => approveBusinessAction,
+  send_back: () => sendBusinessBackAction,
+  close: () => closeBusinessAction,
+  delete: () => deleteBusinessAction,
+};
 
 export function BusinessDecisionPanel({
   businessId,
   businessName,
   canAct,
   earningRule,
+  status,
 }: BusinessDecisionPanelProps) {
+  const decisions: readonly Decision[] =
+    status === "active" ? ["approve", "send_back", "close", "delete"] : ["approve", "send_back", "delete"];
+
   const [open, setOpen] = React.useState<Decision | null>(null);
   const [reason, setReason] = React.useState("");
   const [result, setResult] = React.useState<BusinessActionResult | null>(null);
@@ -78,13 +120,7 @@ export function BusinessDecisionPanel({
     }
 
     startTransition(async () => {
-      const fn =
-        decision === "approve"
-          ? approveBusinessAction
-          : decision === "send_back"
-            ? sendBusinessBackAction
-            : deleteBusinessAction;
-      const res = await fn({ businessId, reason });
+      const res = await ACTIONS[decision]()({ businessId, reason });
       setResult(res);
       if (res.ok) {
         setOpen(null);
@@ -96,7 +132,7 @@ export function BusinessDecisionPanel({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2">
-        {(["approve", "send_back", "delete"] as const).map((decision) => {
+        {decisions.map((decision) => {
           const copy = COPY[decision];
           const isOpen = open === decision;
 
@@ -146,7 +182,12 @@ export function BusinessDecisionPanel({
             onChange={(e) => setReason(e.target.value)}
             rows={2}
             className="w-full rounded-md3-xs border border-outline bg-surface p-2 text-body-m text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            placeholder={COPY[open].destructive ? "e.g. Please update your business registration documents." : "e.g. Verified business signup and owner credentials."}
+            placeholder={
+              COPY[open].placeholder ??
+              (COPY[open].destructive
+                ? "e.g. Please update your business registration documents."
+                : "e.g. Verified business signup and owner credentials.")
+            }
           />
           <p className="text-label-s text-on-surface-variant">{COPY[open].reasonHint}</p>
 

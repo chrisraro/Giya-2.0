@@ -9,6 +9,7 @@ import {
   WALLET_RECEIPT_LIMIT,
 } from "@/features/receipts/components/wallet-receipt-activity";
 import { listMyReceipts } from "@/features/receipts/server/repo";
+import { ledgerTypeLabel } from "@/features/rewards/ledger-label";
 import { getMyBalances, listMyLedger } from "@/features/rewards/server/repo";
 import type { BalanceDTO } from "@/features/rewards/types";
 import { createClient } from "@/lib/supabase/server";
@@ -274,7 +275,9 @@ export default async function WalletPage() {
                     </span>
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-body-l text-on-surface capitalize">{txn.type}</p>
+                    <p className="truncate text-body-l text-on-surface">
+                      {ledgerTypeLabel(txn.type, txn.points)}
+                    </p>
                     <p className="truncate text-body-s text-on-surface-variant">
                       {businessNameById.get(txn.businessId) ?? ""} · {formatTxnDate(txn.createdAt)}
                     </p>

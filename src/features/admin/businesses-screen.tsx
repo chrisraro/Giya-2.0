@@ -120,6 +120,7 @@ function BusinessCard({
         businessName={item.name}
         canAct={canAct}
         earningRule={item.earningRule}
+        {...(item.status === undefined ? {} : { status: item.status })}
       />
     </li>
   );

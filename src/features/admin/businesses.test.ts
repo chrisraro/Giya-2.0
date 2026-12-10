@@ -280,7 +280,15 @@ interface RpcCall {
   args: Record<string, unknown>;
 }
 
-function decisionHarness(error: { message: string } | null = null): {
+/**
+ * `before0085` answers admin_approve_business the way PostgREST does while
+ * migration 0085 is unapplied, so the call lands on the legacy
+ * `activate_business` path and `error` is what THAT RPC returns.
+ */
+function decisionHarness(
+  error: { message: string } | null = null,
+  options: { before0085?: boolean } = {},
+): {
   calls: RpcCall[];
   deps: BusinessDecisionDeps;
 } {
@@ -288,6 +296,12 @@ function decisionHarness(error: { message: string } | null = null): {
   const supabase = {
     rpc: (fn: string, args: Record<string, unknown>) => {
       calls.push({ fn, args });
+      if (options.before0085 === true && fn === "admin_approve_business") {
+        return Promise.resolve({
+          data: null,
+          error: { code: "PGRST202", message: "Could not find the function" },
+        });
+      }
       return Promise.resolve({ data: null, error });
     },
   };
@@ -305,13 +319,26 @@ describe("activateBusiness", () => {
     );
 
     expect(outcome).toEqual({ ok: true });
-    expect(h.calls[0]?.fn).toBe("activate_business");
+    // 0085: the one audited RPC, and nothing after it.
+    expect(h.calls.map((c) => c.fn)).toEqual(["admin_approve_business"]);
     expect(h.calls[0]?.args).toEqual({
       p_business_id: BIZ,
       p_actor_id: ADMIN,
       p_reason: GOOD_REASON,
       p_request_id: "req-1",
     });
+  });
+
+  it("before 0085 is applied, falls back to activate_business with the same arguments", async () => {
+    const h = decisionHarness(null, { before0085: true });
+    const outcome = await activateBusiness(
+      { businessId: BIZ, actorId: ADMIN, reason: `  ${GOOD_REASON}  `, requestId: "req-1" },
+      h.deps,
+    );
+
+    expect(outcome).toEqual({ ok: true });
+    expect(h.calls.map((c) => c.fn)).toEqual(["admin_approve_business", "activate_business"]);
+    expect(h.calls[1]?.args).toEqual(h.calls[0]?.args);
   });
 
   it("CRITICAL: refuses a blank reason before it reaches SQL", async () => {
@@ -328,7 +355,7 @@ describe("activateBusiness", () => {
   });
 
   it("CRITICAL: explains the missing-earning-rule refusal in terms of what it costs a customer", async () => {
-    const h = decisionHarness({ message: "ACTIVATION_NO_EARNING_RULE" });
+    const h = decisionHarness({ message: "ACTIVATION_NO_EARNING_RULE" }, { before0085: true });
     const outcome = await activateBusiness(
       { businessId: BIZ, actorId: ADMIN, reason: GOOD_REASON, requestId: "req-1" },
       h.deps,
@@ -340,7 +367,7 @@ describe("activateBusiness", () => {
     expect(outcome.message).toMatch(/award nothing/i);
   });
 
-  it("maps every stable RPC message to its own code", async () => {
+  it("maps every stable legacy RPC message to its own code (before 0085 is applied)", async () => {
     const cases = [
       ["ACTIVATION_REASON_REQUIRED", "REASON_REQUIRED"],
       ["ACTIVATION_FORBIDDEN", "FORBIDDEN"],
@@ -350,7 +377,7 @@ describe("activateBusiness", () => {
     ] as const;
 
     for (const [message, code] of cases) {
-      const h = decisionHarness({ message });
+      const h = decisionHarness({ message }, { before0085: true });
       const outcome = await activateBusiness(
         { businessId: BIZ, actorId: ADMIN, reason: GOOD_REASON, requestId: "req-1" },
         h.deps,

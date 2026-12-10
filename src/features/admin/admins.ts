@@ -38,7 +38,7 @@ import type { PlatformAdminItem } from "./types";
 // promote themselves is a super_admin with extra steps.
 //
 // ---------------------------------------------------------------------------
-// GUARD 5, AND WHY IT IS CHECKED TWICE.
+// GUARD 5, AND WHY IT IS CHECKED THREE TIMES.
 // ---------------------------------------------------------------------------
 // With no active super_admin, nobody can pass guard 2, so nobody can ever add
 // one back from this screen: the platform is locked out of its own admin
@@ -53,6 +53,15 @@ import type { PlatformAdminItem } from "./types";
 // and refused. Both racers see zero, both undo, and the roster is back where it
 // started - which is the safe direction to fail in.
 //
+// That post-check is itself a read after a write, so it narrows the window
+// without closing it (a racer that counts before the other's write lands sees
+// one). 0089 closes it where it can be closed: a trigger on `platform_admins`
+// takes a transaction-scoped advisory lock and raises `LAST_SUPER_ADMIN` when
+// the statement would leave nobody. The pre-check stays first because it
+// answers the ordinary case without a failed write in the logs; the post-check
+// stays because this code runs before the migration is applied; the trigger is
+// the backstop that holds whoever the writer is.
+//
 // AUDIT. Doc 31 names `admin.role_changed` and `admin.deactivated`. Adding and
 // reactivating need verbs too; `admin.added` and `admin.reactivated` follow the
 // same shape, and 0022 constrains the shape of `action` rather than its
@@ -61,7 +70,8 @@ import type { PlatformAdminItem } from "./types";
 //
 // Docs: docs/30-modules/31-admin-portal.md section 4.1 and section 11,
 // docs/00-product/01-personas-roles.md, supabase/migrations/0002_identity.sql,
-// 0022_audit_logs.sql, 0063_find_auth_user_by_email.sql.
+// 0022_audit_logs.sql, 0063_find_auth_user_by_email.sql,
+// 0089_admin_roster_and_business_create_atomicity.sql.
 // ===========================================================================
 
 const ENTITY_ADMIN = "platform_admins";
@@ -327,22 +337,30 @@ async function writeAuditRow(
   return true;
 }
 
+/**
+ * `refused` is 0089's trigger saying this statement would leave no active
+ * super_admin. It is told apart from `failed` so the admin gets the sentence
+ * that tells them what to do, not "could not be saved".
+ */
+type RosterWrite = "ok" | "refused" | "failed";
+
 async function updateAdmin(
   deps: AdminManageDeps,
   userId: string,
   values: { role?: string; is_active?: boolean },
   actorId: string,
-): Promise<boolean> {
+): Promise<RosterWrite> {
   const { error } = await deps.supabase
     .from("platform_admins")
     .update({ ...values, updated_by: actorId })
     .eq("user_id", userId);
 
-  if (error !== null) {
-    console.error("[admin/admins] roster write failed", error);
-    return false;
-  }
-  return true;
+  if (error === null) return "ok";
+  // The trigger raises the bare token as its message (0089), the same way
+  // 0084 raises ACCOUNT_SUSPENDED.
+  if (error.message.includes("LAST_SUPER_ADMIN")) return "refused";
+  console.error("[admin/admins] roster write failed", error);
+  return "failed";
 }
 
 /**
@@ -359,7 +377,7 @@ async function revert(
   label: string,
 ): Promise<void> {
   const restored = await updateAdmin(deps, userId, values, actorId);
-  if (!restored) {
+  if (restored !== "ok") {
     console.error(
       `[admin/admins] UNAUDITED CHANGE: the ${label} on platform_admins.${userId} could not be recorded and could not be reverted`,
       { values, actorId },
@@ -394,11 +412,16 @@ async function applyChange(
   });
   if (blocked !== null) return blocked;
 
-  if (!(await updateAdmin(deps, subject.user_id, input.next, actor.actorId))) {
+  const written = await updateAdmin(deps, subject.user_id, input.next, actor.actorId);
+  // Guard 5, in the database: the statement was refused, so there is nothing
+  // to undo and nothing to audit.
+  if (written === "refused") return fail("LAST_SUPER_ADMIN", LAST_SUPER_ADMIN);
+  if (written === "failed") {
     return fail("WRITE_FAILED", "The change could not be saved. Nothing was changed.");
   }
 
-  // Guard 5, post-write: see the header for the race this closes.
+  // Guard 5, post-write: the only thing closing the race until 0089 is
+  // applied, and harmless after it. See the header.
   const remaining = await activeSuperAdminIds(deps);
   if (remaining === null || remaining.length === 0) {
     await revert(deps, subject.user_id, input.previous, actor.actorId, input.label);
