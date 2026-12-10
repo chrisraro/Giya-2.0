@@ -88,6 +88,8 @@ describe("registerSubscription", () => {
   // the browser vendors' own push services are accepted.
   it.each([
     "https://fcm.googleapis.com/fcm/send/abc",
+    // What Chromium 1255 actually returned in the local end-to-end check.
+    "https://jmt17.google.com/fcm/send/abc",
     "https://updates.push.services.mozilla.com/wpush/v2/abc",
     "https://web.push.apple.com/abc",
     "https://wns2-sg2p.notify.windows.com/w/?token=abc",
@@ -102,6 +104,8 @@ describe("registerSubscription", () => {
     "https://169.254.169.254/latest/meta-data",
     "https://evil.example/fcm.googleapis.com",
     "https://fcm.googleapis.com.evil.example/x",
+    "https://google.com.evil.example/x",
+    "https://evilgoogle.com/x",
     "https://fcm.googleapis.com:8443/x",
     "https://user:pass@fcm.googleapis.com/x",
     "not a url",

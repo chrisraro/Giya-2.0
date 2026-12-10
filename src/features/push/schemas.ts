@@ -11,8 +11,15 @@ import { z } from "zod";
  * `https://internal-host/...` and have the notify.push worker make requests
  * for them (SSRF). A real subscription only ever points at one of these:
  *
- *   fcm.googleapis.com              Chrome, Edge on Android, Samsung Internet,
- *                                   Brave, Opera (all use Google's service)
+ *   fcm.googleapis.com,             Chrome, Edge on Android, Samsung Internet,
+ *   *.google.com                    Brave, Opera (all use Google's service).
+ *                                   Google has started handing out endpoints on
+ *                                   another of its hosts: Chromium 1255 returned
+ *                                   `https://jmt17.google.com/fcm/send/...` in
+ *                                   the local end-to-end check on 2026-12-10.
+ *                                   Any google.com host is Google-operated and
+ *                                   public, so the wildcard keeps the SSRF
+ *                                   property without breaking on the next rename.
  *   *.push.services.mozilla.com     Firefox
  *   *.push.apple.com                Safari, and installed PWAs on iOS 16.4+
  *   *.notify.windows.com            Edge on Windows
@@ -22,6 +29,7 @@ import { z } from "zod";
  */
 const PUSH_SERVICE_HOSTS: readonly RegExp[] = [
   /^fcm\.googleapis\.com$/,
+  /^[a-z0-9-]+\.google\.com$/,
   /^[a-z0-9-]+\.push\.services\.mozilla\.com$/,
   /^[a-z0-9-]+\.push\.apple\.com$/,
   /^[a-z0-9-]+\.notify\.windows\.com$/,
