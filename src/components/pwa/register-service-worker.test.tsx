@@ -69,6 +69,20 @@ afterEach(() => {
 });
 
 describe("RegisterServiceWorker", () => {
+  it("CRITICAL: with the kill switch on it registers nothing and retires the existing worker", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SW_KILL_SWITCH", "1");
+    const update = vi.fn(async () => undefined);
+    const getRegistration = vi.fn(async () => ({ update }));
+    Object.assign(container, { getRegistration });
+    try {
+      render(<RegisterServiceWorker />);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(container.register).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("registers the worker on mount", async () => {
     render(<RegisterServiceWorker />);
     await waitFor(() => expect(container.register).toHaveBeenCalledWith("/sw.js", { scope: "/" }));

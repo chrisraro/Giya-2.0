@@ -409,3 +409,47 @@ describe("service worker build wiring", () => {
     expect(defined).toContain("process.env.NEXT_PUBLIC_SUPABASE_URL");
   });
 });
+
+describe("the service worker kill switch (doc 41 section 7)", () => {
+  it("CRITICAL: a kill-switch build writes the self-unregistering worker to public/sw.js", async () => {
+    const { emitKillSwitchWorker } = await import("./next.config");
+    const { KILL_SWITCH_WORKER_SOURCE } = await import("./src/lib/pwa/kill-switch");
+    const dir = mkdtempSync(join(tmpdir(), "giya-kill-"));
+    try {
+      const config = { plugins: [] };
+      expect(emitKillSwitchWorker(config, { dev: false }, dir)).toBe(config);
+      expect(readFileSync(join(dir, "public", "sw.js"), "utf8")).toBe(KILL_SWITCH_WORKER_SOURCE);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes nothing in a dev compilation", async () => {
+    const { emitKillSwitchWorker } = await import("./next.config");
+    const dir = mkdtempSync(join(tmpdir(), "giya-kill-"));
+    try {
+      emitKillSwitchWorker({}, { dev: true }, dir);
+      expect(existsSync(join(dir, "public", "sw.js"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("CRITICAL: with the switch on, the exported config is not Serwist's and carries the kill hook", () => {
+    // In a child process: the switch is read at module load, and this file has
+    // already loaded the config with it off.
+    const script = [
+      `import(${JSON.stringify(pathToFileURL(join(ROOT, "next.config.ts")).href)}).then((m) => {`,
+      `  const c = m.default.default ?? m.default;`,
+      `  console.log(JSON.stringify({ killHook: c.webpack === (m.emitKillSwitchWorker ?? m.default.emitKillSwitchWorker) }));`,
+      `});`,
+    ].join("\n");
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { ...process.env, NODE_ENV: "production", NEXT_PUBLIC_SW_KILL_SWITCH: "1" },
+    });
+    expect(result.stderr).not.toMatch(/Error/);
+    expect(JSON.parse(result.stdout.trim().split("\n").pop() ?? "{}")).toEqual({ killHook: true });
+  }, 30_000);
+});

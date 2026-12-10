@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { NextConfig } from "next";
@@ -7,6 +7,7 @@ import withSerwistInit from "@serwist/next";
 
 import { supabaseImageRemotePatterns } from "./src/components/consumer/shop-image-host";
 import { AVATAR_ACTION_BODY_LIMIT_BYTES } from "./src/features/identity/avatar";
+import { KILL_SWITCH_WORKER_SOURCE, isServiceWorkerKilled } from "./src/lib/pwa/kill-switch";
 import { buildSecurityHeaders } from "./src/lib/security-headers";
 
 /** Just the variables these two helpers read. Narrower than `NodeJS.ProcessEnv`,
@@ -88,6 +89,42 @@ export function shouldEnableServiceWorker(env: BuildEnv): boolean {
 }
 
 const SERVICE_WORKER_ENABLED = shouldEnableServiceWorker(process.env);
+
+/**
+ * The kill switch (src/lib/pwa/kill-switch.ts): `NEXT_PUBLIC_SW_KILL_SWITCH=1`
+ * makes this build emit a self-unregistering `public/sw.js` INSTEAD of the
+ * Serwist worker. Read once at config load, like everything else here.
+ */
+const SERVICE_WORKER_KILLED = isServiceWorkerKilled({
+  NEXT_PUBLIC_SW_KILL_SWITCH: process.env.NEXT_PUBLIC_SW_KILL_SWITCH,
+});
+
+/**
+ * The webpack hook of a kill-switch build: writes the kill worker over
+ * `public/sw.js`, where the real worker would have been emitted.
+ *
+ * In the webpack hook for the same reason the build id check is: it runs
+ * during `next build` and not during `next start`, so a running server never
+ * rewrites its own public directory. It runs once per compilation (server,
+ * client, edge) and writing the same bytes three times is harmless.
+ *
+ * DELIBERATELY NOT TOTAL: if the kill worker cannot be written, the build must
+ * fail. A "successful" kill-switch deploy that left the old worker in place is
+ * the one outcome this switch exists to rule out.
+ *
+ * @param baseDir parameterised for next.config.test.ts only.
+ */
+export function emitKillSwitchWorker<T>(
+  config: T,
+  context: { readonly dev: boolean },
+  baseDir: string = process.cwd(),
+): T {
+  if (context.dev) return config;
+  const publicDir = join(baseDir, "public");
+  mkdirSync(publicDir, { recursive: true });
+  writeFileSync(join(publicDir, "sw.js"), KILL_SWITCH_WORKER_SOURCE);
+  return config;
+}
 
 /**
  * Doc 41 section 1's precache set: everything in `public/`, plus the two
@@ -238,7 +275,9 @@ const nextConfig: NextConfig = {
   // Omitted entirely in development. A `webpack` key is what makes Next 16
   // refuse to run Turbopack, and in dev this hook has nothing to do: the only
   // thing it feeds is a service worker that is not built there.
-  ...(SERVICE_WORKER_ENABLED ? { webpack: defineBuildConstants } : {}),
+  ...(SERVICE_WORKER_ENABLED
+    ? { webpack: SERVICE_WORKER_KILLED ? emitKillSwitchWorker : defineBuildConstants }
+    : {}),
 };
 
 /** Only the sliver of webpack this hook touches. `webpack` is not a direct
@@ -309,7 +348,7 @@ export function defineBuildConstants(config: { plugins?: unknown[] }, { webpack,
  * next.config.test.ts drives directly. The walk being cheap and, per the guard
  * in precacheEntries, unable to throw, neither is worth it.
  */
-const withSerwist = SERVICE_WORKER_ENABLED
+const withSerwist = SERVICE_WORKER_ENABLED && !SERVICE_WORKER_KILLED
   ? withSerwistInit({
       swSrc: "src/app/sw.ts",
       swDest: "public/sw.js",
@@ -336,6 +375,9 @@ const withSerwist = SERVICE_WORKER_ENABLED
     })
   : null;
 
+// With the kill switch on it is also the bare config, plus the hook that
+// writes the self-unregistering worker.
+//
 // In development this is the bare config, with no `webpack` key, which is what
 // lets `next dev` run on Turbopack. `next build` runs with `--webpack` because
 // @serwist/next has no Turbopack support - see package.json.

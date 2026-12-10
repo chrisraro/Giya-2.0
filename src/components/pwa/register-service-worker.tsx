@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { isServiceWorkerKilled, retireServiceWorker } from "@/lib/pwa/kill-switch";
 import {
   postSkipWaiting,
   registerServiceWorker,
@@ -33,6 +34,16 @@ export function RegisterServiceWorker() {
   useEffect(() => {
     const container = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
     if (!container) return;
+
+    // THE KILL SWITCH (src/lib/pwa/kill-switch.ts). With it on, /sw.js is a
+    // worker that unregisters itself, so this page must not register anything:
+    // it only tells a browser that already has a worker to fetch the
+    // replacement now. A direct `process.env.NEXT_PUBLIC_*` read, because that
+    // exact expression is what Next inlines into the browser bundle.
+    if (isServiceWorkerKilled({ NEXT_PUBLIC_SW_KILL_SWITCH: process.env.NEXT_PUBLIC_SW_KILL_SWITCH })) {
+      void retireServiceWorker(container);
+      return;
+    }
 
     let cancelled = false;
     let reloading = false;
