@@ -97,6 +97,14 @@ beforeEach(() => {
     points_rules: mocks.makeBuilder(),
   };
   table("business_staff").__result = { data: BUSINESS_STAFF_ROW, error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = table("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   table("businesses").__result = { data: BUSINESS_ROW, error: null };
 
   mocks.from.mockImplementation((name: string) => table(name));
@@ -1140,15 +1148,21 @@ describe("actions: suspended business cannot write", () => {
 });
 
 // Doc 01 matrix, "Create/edit campaigns": owner, manager and marketing. The
-// cashier role (staff) is not on that row, and the predicate is in the
-// membership query, so a cashier matches no row and is refused.
+// cashier role (staff) is not on that row. The role is checked on the caller's
+// one membership (resolve-owner-business.ts) rather than filtered in the
+// query, so the cashier's row comes back and is refused.
 describe("campaign actions exclude the cashier role", () => {
-  it("scopes the membership read to owner, manager and marketing", async () => {
-    await actions.createPromotionCampaign({
+  it("refuses a cashier, whose membership row DOES come back", async () => {
+    table("business_staff").__result = { data: { business_id: "biz-1", role: "staff" }, error: null };
+
+    const result = await actions.createPromotionCampaign({
       name: "Happy Hour",
       promotion: { offerKind: "percent_off", percentOff: 20 },
     });
 
-    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager", "marketing"]);
+    expect(result.ok).toBe(false);
+    expect(table("campaigns").insert).not.toHaveBeenCalled();
+    // The membership is never picked by role.
+    expect(table("business_staff").in).not.toHaveBeenCalled();
   });
 });

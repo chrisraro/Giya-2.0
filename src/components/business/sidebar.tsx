@@ -5,22 +5,42 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Logo } from "@/components/brand/logo";
+// Both modules are a constant plus a type-only import, so pulling them into
+// this client component ships no server code.
+import { QR_HUB_ROLES } from "@/features/businesses/qr/roles";
+import { RECEIPT_TEMPLATE_ROLES } from "@/features/receipts/templates/roles";
 import { cn } from "@/lib/utils";
 
 const RECEIPTS_HREF = "/business/receipts";
 
-const NAV_ITEMS = [
+interface NavItem {
+  href: string;
+  label: string;
+  icon: string;
+  /**
+   * When set, the entry is listed only for these roles, and not at all while
+   * the role is unknown. It is the SAME constant the page gates on, so the
+   * rail cannot offer a screen that would bounce the person back to the
+   * dashboard. Entries without it keep the older behaviour: listed for every
+   * role except the cashier.
+   */
+  roles?: readonly string[];
+}
+
+const NAV_ITEMS: readonly NavItem[] = [
   { href: "/business/dashboard", label: "Dashboard", icon: "space_dashboard" },
   { href: "/business/redeem", label: "Redeem", icon: "qr_code_scanner" },
   { href: RECEIPTS_HREF, label: "Receipts", icon: "receipt_long" },
+  { href: "/business/templates", label: "Receipt templates", icon: "receipt", roles: RECEIPT_TEMPLATE_ROLES },
   { href: "/business/campaigns", label: "Campaigns", icon: "campaign" },
   { href: "/business/marketing", label: "Marketing", icon: "ads_click" },
+  { href: "/business/qr", label: "QR codes", icon: "qr_code_2", roles: QR_HUB_ROLES },
   { href: "/business/menu", label: "Menu", icon: "restaurant_menu" },
   { href: "/business/customers", label: "Customers", icon: "group" },
   { href: "/business/rewards", label: "Rewards", icon: "redeem" },
   { href: "/business/staff", label: "Staff", icon: "group_add" },
   { href: "/business/settings", label: "Settings", icon: "settings" },
-] as const;
+];
 
 /**
  * A cashier's whole portal is the redeem scanner (onboarding spec 2026-11-10,
@@ -50,7 +70,11 @@ export interface SidebarProps {
    * surface that can explain it.
    */
   pendingReviewCount?: number | null;
-  /** The caller's `business_staff.role`. Only `staff` (cashier) narrows the rail. */
+  /**
+   * The caller's `business_staff.role` in the business the portal is showing.
+   * `staff` (cashier) narrows the rail to Redeem; entries with a `roles` list
+   * are shown only to those roles.
+   */
   role?: string | null;
 }
 
@@ -65,8 +89,11 @@ function NavList({
   role?: string | null;
   onNavigate?: () => void;
 }) {
-  const items =
-    role === "staff" ? NAV_ITEMS.filter((item) => CASHIER_HREFS.includes(item.href)) : NAV_ITEMS;
+  const items = NAV_ITEMS.filter((item) => {
+    if (role === "staff") return CASHIER_HREFS.includes(item.href);
+    if (item.roles === undefined) return true;
+    return role !== null && item.roles.includes(role);
+  });
   // Null (unreadable) and 0 (nothing waiting) both come out as no badge.
   const pending = pendingReviewCount ?? 0;
   return (

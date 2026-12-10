@@ -31,15 +31,17 @@ vi.mock("@/lib/supabase/server", () => ({
       if (table === "business_staff") {
         return {
           select: () => ({
+            // The membership read is the shared resolver's now
+            // (resolve-owner-business.ts): no role filter in the query,
+            // created_at then id as the order, and a LIST of the caller's
+            // active rows that the resolver picks from.
             eq: () => ({
               eq: () => ({
-                in: () => ({
+                order: () => ({
                   order: () => ({
-                    limit: () => ({
-                      maybeSingle: async () => ({
-                        data: mocks.state.membership,
-                        error: mocks.state.membershipError,
-                      }),
+                    limit: async () => ({
+                      data: mocks.state.membership === null ? [] : [mocks.state.membership],
+                      error: mocks.state.membershipError,
                     }),
                   }),
                 }),
@@ -111,5 +113,26 @@ describe("resolveReviewerContext: read failures", () => {
   it("still returns null for a genuine no-membership", async () => {
     mocks.state.membership = null;
     await expect(resolveReviewerContext()).resolves.toBeNull();
+  });
+});
+
+// The role filter used to be in the query; it is a check on the one resolved
+// membership now, so it needs its own proof that it still refuses.
+describe("resolveReviewerContext: role gate (doc 32 section 13)", () => {
+  for (const role of ["marketing", "staff"]) {
+    it(`CRITICAL: returns null for a ${role} member`, async () => {
+      mocks.state.membership = { business_id: "biz-1", role };
+      await expect(resolveReviewerContext()).resolves.toBeNull();
+    });
+  }
+
+  it("answers for a manager, with the role it holds", async () => {
+    mocks.state.membership = { business_id: "biz-1", role: "manager" };
+    await expect(resolveReviewerContext()).resolves.toEqual({
+      userId: "reviewer-1",
+      businessId: "biz-1",
+      businessName: "Kape Diaria",
+      role: "manager",
+    });
   });
 });

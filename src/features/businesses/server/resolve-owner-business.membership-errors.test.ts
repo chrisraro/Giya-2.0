@@ -14,7 +14,8 @@ vi.mock("@/lib/supabase/server", () => ({
     from: () => {
       const b: Record<string, unknown> = {};
       for (const m of ["select", "eq", "in", "order", "limit"]) b[m] = () => b;
-      b.maybeSingle = async () => mocks.membership;
+      // The membership read is a list: the builder itself is awaited.
+      b.then = (resolve: (value: unknown) => unknown) => Promise.resolve(mocks.membership).then(resolve);
       return b;
     },
   })),
@@ -25,7 +26,7 @@ const { resolveOwnerBusiness, resolveStaffAccess, resolveStaffContext } = await 
 );
 
 beforeEach(() => {
-  mocks.membership = { data: null, error: null };
+  mocks.membership = { data: [], error: null };
 });
 
 describe("membership read failures", () => {

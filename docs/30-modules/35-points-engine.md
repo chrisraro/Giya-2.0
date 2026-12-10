@@ -167,6 +167,18 @@ Prior `expire` rows are inside `D(t)`, so each sweep only expires what previous 
 - Negative adjustments clamp to balance (never below 0); positive adjustments get `expires_at` per the business expiry policy.
 - Audit: `audit_logs` `action='points.adjusted'` with before/after balance and reason; adjustments surface in the consumer's statement labeled by the business.
 
+**As built (0086): the platform-admin path only.** The business endpoint above and its manager cap are not built. What exists is one service-role RPC, `admin_adjust_points(p_consumer_id, p_business_id, p_delta, p_reason, p_actor_id, p_request_id)`, reached from `/admin/consumers` (`src/features/admin/points-adjust.ts`):
+
+- Actor must be an active `platform_admins` row with role `admin` or `super_admin` (`support` is read-only). Uncapped per day, but one call moves at most ±100,000 points (a typo guard).
+- Appends exactly one `type='adjust'` row with `adjust_reason`, `actor_id` and `rule_snapshot = {engine, source:'admin', actor_role, cap_state:'uncapped', request_id}`. No new ledger type: §7's FIFO and the balance check already count `adjust` in both directions, and the per-visit dedupe and campaign budget read `earn` only.
+- **A debit below zero is refused, not clamped** (`ADJUST_INSUFFICIENT_BALANCE`). This differs from the clamp rule above on purpose: the admin typed an exact figure and is asked again instead of having a different one written.
+- A credit gets `expires_at = now() + 12 months` (the flat rule of §7); a debit has none. `lifetime_points` is not changed.
+- The `(business, consumer)` pair must already exist in `business_customers` (`ADJUST_CUSTOMER_NOT_FOUND`); the row is locked `for update`, the same lock award, claim, clawback and expiry take.
+- Idempotent on `p_request_id` (required): a repeat returns the first result with `replayed: true` and writes nothing; a repeat with a different consumer, business or delta is `ADJUST_REQUEST_MISMATCH`. Backed by the unique index `pt_adjust_request_once`.
+- One `points.adjusted` audit row in the same transaction (`actor_kind='admin'`, `entity_type='consumer'`, `business_id` set, before/after `points_balance`, `after.transaction_id`).
+- Other refusals: `ADJUST_REASON_REQUIRED`, `ADJUST_INPUT_INVALID`, `ADJUST_DELTA_INVALID`, `ADJUST_FORBIDDEN`. Until the migration is applied the action answers "not available yet" and writes nothing.
+- The consumer sees the entry in the wallet as "Points added" or "Points removed". The admin's reason is not shown to them. The `points_adjusted` notification (`30-platform-core.md`) is not sent yet.
+
 ## 9. Clawbacks & reversals
 
 **Fraud clawback [V1]** (`37-fraud-detection.md` verdict on an already-awarded receipt): insert `type='clawback'`, `reverses_id` → the original earn row, `points = −min(original_earn_points, current_balance)` — **clamped; the ledger never drives a balance negative** (`balance_after >= 0` is a DB check). Residual-debt policy: the shortfall (`original − clawed`) is **not** carried as negative balance; it is recorded in the audit trail (`audit_logs` `action='points.clawback'`, `after.shortfall_points`) and in the fraud case evidence, and the consumer's standing (repeat shortfalls ⇒ `blacklisted` segment recommendation) handles the rest. Also unwinds loyalty progress attributable to the receipt (floor at 0) and emits `campaign.points_awarded` negative attribution for analytics.
@@ -207,14 +219,37 @@ Conventions per `../10-architecture/13-api-standards.md`; consumer wallet UX in 
 | `GET /me/points/transactions?business_id=&cursor=` | Statement (ledger, newest first) | consumer | — |
 | `GET /me/rewards?status=&cursor=` | Claims wallet | consumer | — |
 | `POST /rewards/{rewardId}/claims` (idempotent) | Claim a reward (§6) | consumer | `POINTS_INSUFFICIENT`, `REWARD_OUT_OF_STOCK`, `REWARD_EXPIRED`, `CAMPAIGN_LIMIT_REACHED`, `CUSTOMER_BLACKLISTED`, `CAMPAIGN_BUDGET_EXHAUSTED` |
-| `POST /reward-claims/{claimId}/token` | Mint one-time redemption token (QR payload) | consumer (claim owner) | `CLAIM_EXPIRED`, `CLAIM_ALREADY_REDEEMED` |
-| `POST /redemptions/validate` (idempotent) | Staff counter validation (§6) | owner, manager, staff [V1] | `REDEMPTION_TOKEN_INVALID`, `CLAIM_ALREADY_REDEEMED`, `CLAIM_EXPIRED`, `CUSTOMER_BLACKLISTED` |
+| `POST /reward-claims/{claimId}/token` | Mint one-time redemption token (QR payload) | consumer (claim owner) | `NOT_FOUND` (absent or not the caller's), `CLAIM_ALREADY_REDEEMED`, `CLAIM_EXPIRED`, `CLAIM_INVALID_STATE` (422 on this route), `ACCOUNT_SUSPENDED`; 5/min per (user, claim), fail-closed |
+| `POST /redemptions/validate` (idempotent) | Staff counter validation (§6) | owner, manager, staff [V1] | see "Validate responses" below |
 | `GET/POST/PATCH /businesses/{businessId}/points-rules` | Rule CRUD (base/multiplier/bonus) | owner, manager | `VALIDATION_FAILED`, `POINTS_BASE_RULE_EXISTS` |
 | `POST /businesses/{businessId}/points-rules/preview` | Run `computePoints` on a hypothetical receipt | owner, manager, marketing | — |
 | `POST /businesses/{businessId}/customers/{consumerId}/points-adjustments` (idempotent) | Manual adjust (§8) | owner, manager (capped), super_admin | `POINTS_ADJUST_CAP_EXCEEDED`, `VALIDATION_FAILED` |
 | `GET /businesses/{businessId}/customers/{consumerId}/points` | CRM view: balance + statement | owner, manager, marketing | `NOT_FOUND` |
 
 `public.cancel_claim` (task 1.4, §6) deliberately gets no row in the table above: like the claim expiry sweep, it is RPC-only with no REST route — the consumer app calls it through a server action, not an API endpoint. Its error codes (`FORBIDDEN`, `CLAIM_ALREADY_REDEEMED`, `CLAIM_ALREADY_CANCELLED`, `CLAIM_INVALID_STATE`) still belong in the transport-agnostic registry below, the same way `CLAIM_ALREADY_REDEEMED` already does for the equally RPC-only `validate_redemption`.
+
+### Validate responses
+
+Every refusal `POST /redemptions/validate` returns, and its status. The route's map (`src/app/api/v1/redemptions/validate/route.ts`) and its test table are transcriptions of this list; a code missing from the map is answered as `500`, so a new refusal is added in all three places.
+
+| HTTP | Code | When |
+|---|---|---|
+| 401 | `UNAUTHENTICATED` | No session |
+| 403 | `FORBIDDEN` | Caller is not active owner/manager/staff of the token's business (checked before the token is consumed), or the claim is outside their business |
+| 403 | `SELF_REDEMPTION_FORBIDDEN` | The validating staff member is the claim's own consumer |
+| 403 | `CUSTOMER_BLACKLISTED` | Consumer is blacklisted at this business |
+| 403 | `BUSINESS_SUSPENDED` | The claim's business is suspended (`30-platform-core.md` §2.8) |
+| 403 | `ACCOUNT_SUSPENDED` | The claiming consumer is suspended (`30-platform-core.md` §2.8) |
+| 409 | `CLAIM_ALREADY_REDEEMED` | Claim already redeemed, including a concurrent scan |
+| 409 | `CLAIM_ALREADY_CANCELLED` | Customer cancelled the claim before it was scanned |
+| 409 | `CLAIM_INVALID_STATE` | Claim in any other non-`claimed` state |
+| 422 | `CLAIM_EXPIRED` | Claim past `expires_at` |
+| 422 | `REDEMPTION_TOKEN_INVALID` | Token expired, already used, replaced by a newer code, or malformed |
+| 422 | `REDEMPTION_METHOD_INVALID` | `method` not `qr` / `manual_code` |
+| 422 | `VALIDATION_FAILED` | Body failed the schema |
+| 429 | `RATE_LIMITED` | 30/min per staff user |
+| 503 | `DEPENDENCY_UNAVAILABLE` | Rate limiter, single-use token store, or a membership/suspension read is unreachable; nothing was redeemed, retry is safe |
+| 500 | `INTERNAL` | Real faults only (an RPC error that is none of the above) |
 
 ### Domain error codes registered (extends `../10-architecture/13-api-standards.md` registry)
 
@@ -228,7 +263,10 @@ Conventions per `../10-architecture/13-api-standards.md`; consumer wallet UX in 
 | 422 | `CLAIM_EXPIRED` | Claim past `expires_at` |
 | 409 | `CLAIM_ALREADY_REDEEMED` | `redemptions.claim_id` uniqueness hit / claim not in `claimed` |
 | 409 | `CLAIM_ALREADY_CANCELLED` | `cancel_claim` or `validate_redemption` hit a claim already `status='cancelled'` (task 1.4) |
+| 409 | `CLAIM_INVALID_STATE` | Claim is not `claimed` and not covered by a more specific code (the mint-token route answers it as 422) |
+| 403 | `SELF_REDEMPTION_FORBIDDEN` | Staff member tried to validate their own claim (`validate_redemption_as`, 0082) |
 | 422 | `REDEMPTION_TOKEN_INVALID` | Token expired, replayed (`jti` consumed), or malformed (shared registry) |
+| 422 | `REDEMPTION_METHOD_INVALID` | Redemption `method` outside `qr` / `manual_code` |
 | 403 | `CUSTOMER_BLACKLISTED` | `business_customers.segment='blacklisted'` blocks earn/claim/redeem |
 
 (`CAMPAIGN_LIMIT_REACHED`, `CAMPAIGN_BUDGET_EXHAUSTED` registered in `34-campaign-engine.md`.)

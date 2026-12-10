@@ -141,6 +141,14 @@ beforeEach(() => {
     points_rules: mocks.makeBuilder(),
   };
   table("business_staff").__result = { data: { business_id: OWN_BUSINESS, role: "owner" }, error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = table("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   table("businesses").__result = { data: BUSINESS_ROW, error: null };
   table("campaigns").__result = { data: campaignRow(), error: null };
   mockBaseRuleExists();
@@ -228,9 +236,9 @@ describe("actions: role gating", () => {
   });
 
   it("refuses an active member whose role is not owner/manager/marketing", async () => {
-    // resolveStaffContext filters on role in the query, so a `staff` member's
-    // membership row simply does not come back.
-    table("business_staff").__result = { data: null, error: null };
+    // The cashier's membership row comes back; resolveStaffContext refuses
+    // its role.
+    table("business_staff").__result = { data: { business_id: OWN_BUSINESS, role: "staff" }, error: null };
 
     const result = await actions.createReward(VALID_INPUT);
 
@@ -238,14 +246,12 @@ describe("actions: role gating", () => {
     expect(table("rewards").insert).not.toHaveBeenCalled();
   });
 
-  it("asks the database for the three roles doc 01 allows, and no others", async () => {
+  it("gates on the three roles doc 01 allows, without picking the membership by role", async () => {
     await actions.createReward(VALID_INPUT);
 
-    expect(table("business_staff").in).toHaveBeenCalledWith("role", [
-      "owner",
-      "manager",
-      "marketing",
-    ]);
+    // The role is checked on the one membership the query returns
+    // (resolve-owner-business.ts); the refusal above is the proof it applies.
+    expect(table("business_staff").in).not.toHaveBeenCalled();
     expect(REWARD_CATALOG_ROLES).toEqual(["owner", "manager", "marketing"]);
   });
 });

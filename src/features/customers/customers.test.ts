@@ -100,6 +100,14 @@ beforeEach(() => {
     business_customers: mocks.makeBuilder(),
   };
   table("business_staff").__result = { data: { business_id: OWN_BUSINESS, role: "owner" }, error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = table("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   table("businesses").__result = { data: BUSINESS_ROW, error: null };
   table("business_customers").__result = { data: customerRow(), error: null };
 
@@ -193,13 +201,19 @@ describe("actions: role gating", () => {
 
     await actions.changeCustomerSegment({ customerId: CUSTOMER_ID, segment: "vip" });
 
-    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager"]);
+    // The role lists are the gate; the membership query no longer carries
+    // them (resolve-owner-business.ts checks the role on the one row it
+    // returns), so the proof that they are applied is the refusal below.
+    expect(table("business_staff").in).not.toHaveBeenCalled();
     expect(CUSTOMER_WRITE_ROLES).toEqual(["owner", "manager"]);
     expect(CUSTOMER_VIEW_ROLES).toEqual(["owner", "manager", "marketing"]);
   });
 
-  it("refuses a marketing member, whose membership row the role filter excludes", async () => {
-    table("business_staff").__result = { data: null, error: null };
+  it("refuses a marketing member, whose membership row DOES come back", async () => {
+    table("business_staff").__result = {
+      data: { business_id: OWN_BUSINESS, role: "marketing" },
+      error: null,
+    };
 
     const result = await actions.changeCustomerSegment({ customerId: CUSTOMER_ID, segment: "vip" });
 

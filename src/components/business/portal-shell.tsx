@@ -10,6 +10,8 @@ const PAGE_TITLES: Record<string, string> = {
   "/business/dashboard": "Dashboard",
   "/business/redeem": "Redeem",
   "/business/receipts": "Receipts",
+  "/business/templates": "Receipt templates",
+  "/business/qr": "QR codes",
   "/business/campaigns": "Campaigns",
   "/business/menu": "Menu",
   "/business/customers": "Customers",

@@ -10,10 +10,17 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
     auth: { getUser: async () => ({ data: { user: { id: "u1" } } }) },
-    from: (table: string) => {
+    from: () => {
       const b: Record<string, unknown> = {};
       for (const m of ["select", "eq", "in", "order", "limit"]) b[m] = () => b;
-      b.maybeSingle = async () => (table === "business_staff" ? mocks.membership : mocks.business);
+      // The membership read is a list (the builder is awaited); the business
+      // read is still one row.
+      b.then = (resolve: (value: unknown) => unknown) =>
+        Promise.resolve({
+          data: mocks.membership.data === null ? [] : [mocks.membership.data],
+          error: mocks.membership.error,
+        }).then(resolve);
+      b.maybeSingle = async () => mocks.business;
       return b;
     },
   })),

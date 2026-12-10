@@ -198,7 +198,14 @@ export async function validateRedemption(
       const mapped = mapValidateError("REDEMPTION_TOKEN_INVALID");
       return { ok: false, message: mapped.message, code: mapped.code };
     }
-    throw err;
+    // Not the token's fault: the only other thing consumeRedemptionToken does
+    // is the GETDEL, so this is the single-use store being unreachable. Still
+    // fails CLOSED (nothing is redeemed without the single-use record), but as
+    // an outage the caller may retry through, the same answer every other
+    // unreadable dependency in this function gives, rather than as an
+    // exception the route can only report as a 500.
+    console.error("[rewards/service] could not consume a redemption token", err);
+    return { ok: false, message: GENERIC_VALIDATE_ERROR, code: "DEPENDENCY_UNAVAILABLE" };
   }
 
   const supabase = await createClient();

@@ -29,20 +29,33 @@ import { defineHandler } from "@/lib/api/handler";
 const VALIDATE_RATE_LIMIT = 30;
 const VALIDATE_RATE_LIMIT_WINDOW_SECONDS = 60;
 
-// Maps service.mapValidateError's codes to HTTP status per doc 13's error
-// code registry (401 UNAUTHENTICATED, 403 FORBIDDEN, 409 CONFLICT for state
-// conflicts, 422 for domain-validation-shaped codes). Codes not in this map
-// (an "UNKNOWN" mapped error, or a genuinely unexpected one) fall through to
-// 500 below, keeping the service's own code and its already-safe message.
+// The HTTP status for every refusal the service can return, per doc 13's
+// registry and doc 35 section 12 (401 UNAUTHENTICATED, 403 for "you may not",
+// 409 for state conflicts, 422 for domain-validation-shaped codes, 503 for an
+// outage the caller may retry).
+//
+// THIS LIST IS MEANT TO BE COMPLETE. It is every code
+// validateRedemptionAsStaff produces: its own gates (token, membership,
+// suspension, dependency) plus every message validate_redemption_as raises
+// (0082). A refusal missing from it is answered as a 500, which tells a
+// cashier the system is broken when the truth is "this customer cancelled" -
+// and that is what happened to the three marked below. When the service or
+// the RPC gains a refusal, it gains a line here and in route.test.ts's table.
 const STATUS_BY_CODE: Record<string, number> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  // The actor is the claim's own consumer (0082). Was a 500.
+  SELF_REDEMPTION_FORBIDDEN: 403,
   CUSTOMER_BLACKLISTED: 403,
   // Doc 30 section 2.8's registered code for a suspended tenant
   // (src/lib/auth/suspension.ts's businessSuspension gate in
   // rewards/server/service.ts's validateRedemption).
   BUSINESS_SUSPENDED: 403,
+  // Same section, the claiming consumer's own suspension. Was a 500.
+  ACCOUNT_SUSPENDED: 403,
   CLAIM_ALREADY_REDEEMED: 409,
+  // The customer cancelled the claim before it was scanned. Was a 500.
+  CLAIM_ALREADY_CANCELLED: 409,
   CLAIM_INVALID_STATE: 409,
   CLAIM_EXPIRED: 422,
   REDEMPTION_TOKEN_INVALID: 422,
@@ -66,8 +79,18 @@ export const POST = defineHandler({
     const result = await service.validateRedemptionAsStaff(body.token, body.method ?? "qr", user.id);
 
     if (!result.ok) {
-      const code = result.code ?? API_ERROR_CODES.INTERNAL;
-      throw new ApiError(STATUS_BY_CODE[code] ?? 500, code, result.message);
+      const status = result.code === undefined ? undefined : STATUS_BY_CODE[result.code];
+      if (result.code === undefined || status === undefined) {
+        // Not a refusal the service could name: mapValidateError's "UNKNOWN"
+        // (an RPC error that is none of its raised messages, i.e. a database
+        // fault, or a result of the wrong shape). That is a server fault, so
+        // it goes out under the registered INTERNAL code and is thrown as a
+        // plain Error so defineHandler logs it with the request and user ids.
+        throw new Error(
+          `validateRedemptionAsStaff returned an unmapped failure: ${result.code ?? "(no code)"}`,
+        );
+      }
+      throw new ApiError(status, result.code, result.message);
     }
 
     if (!result.data) {

@@ -56,6 +56,12 @@ vi.mock("@/lib/rate-limit", () => ({
 // NEXT_PUBLIC_* env vars just to satisfy an unrelated import chain.
 vi.mock("@/lib/redis", () => ({
   redisKey: (...parts: string[]) => `test:${parts.join(":")}`,
+  // defineHandler imports these for its idempotency gate. This route is not
+  // idempotent, so none of them is ever called here.
+  setNx: vi.fn(),
+  get: vi.fn(),
+  set: vi.fn(),
+  del: vi.fn(async () => 1),
 }));
 
 const { POST } = await import("./route");
@@ -90,12 +96,12 @@ function mockUnauthenticated() {
   mocks.getUser.mockResolvedValue({ data: { user: null } });
 }
 
-async function callRoute() {
+async function callRoute(claimId: string = CLAIM_ID) {
   const request = new NextRequest(
-    `http://localhost/api/v1/reward-claims/${CLAIM_ID}/token`,
+    `http://localhost/api/v1/reward-claims/${claimId}/token`,
     { method: "POST" },
   );
-  return POST(request, { params: Promise.resolve({ claimId: CLAIM_ID }) });
+  return POST(request, { params: Promise.resolve({ claimId }) });
 }
 
 beforeEach(() => {
@@ -203,11 +209,47 @@ describe("POST /api/v1/reward-claims/{claimId}/token", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.mintRedemptionToken).toHaveBeenCalledWith(CLAIM_ID, BUSINESS_ID);
-    expect(body).toEqual({
-      data: { token: "signed.jwt.token", expires_at: "2026-07-25T12:05:00.000Z" },
+    // redemption-qr.tsx reads exactly `data.token` and `data.expires_at`.
+    expect(body.data).toEqual({
+      token: "signed.jwt.token",
+      expires_at: "2026-07-25T12:05:00.000Z",
     });
     // snake_case only: no camelCase "expiresAt" key leaks into the body.
     expect(body.data.expiresAt).toBeUndefined();
+    // The standard envelope (doc 13): request_id in `meta` and in the header,
+    // and they name the same request.
+    expect(typeof body.meta.request_id).toBe("string");
+    expect(response.headers.get("X-Request-Id")).toBe(body.meta.request_id);
+    // The jti is the server's half of the single-use record, never the client's.
+    expect(JSON.stringify(body)).not.toContain("jti-1");
+  });
+
+  it("rejects a claim id that is not a UUID as 422, before the limiter or any read", async () => {
+    mockAuthed(CONSUMER_ID);
+
+    const response = await callRoute("not-a-uuid");
+    const body = await response.json();
+
+    expect(response.status).toBe(422);
+    expect(body.error.code).toBe("VALIDATION_FAILED");
+    expect(body.error.details).toEqual([expect.objectContaining({ field: "params.claimId" })]);
+    // An unvalidated path segment used to go straight into the rate-limit key.
+    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
+    expect(mocks.getClaim).not.toHaveBeenCalled();
+    expect(mocks.mintRedemptionToken).not.toHaveBeenCalled();
+  });
+
+  it("returns 500 INTERNAL when minting itself fails", async () => {
+    mockAuthed(CONSUMER_ID);
+    mocks.getClaim.mockResolvedValue(baseClaim());
+    mocks.mintRedemptionToken.mockRejectedValue(new Error("redis: connection refused"));
+
+    const response = await callRoute();
+    const body = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(body.error.code).toBe("INTERNAL");
+    expect(JSON.stringify(body)).not.toContain("connection refused");
   });
 
   it("returns 409 CLAIM_ALREADY_REDEEMED when the claim's status is 'redeemed'", async () => {
@@ -291,12 +333,17 @@ describe("POST /api/v1/reward-claims/{claimId}/token", () => {
 
     await callRoute();
 
+    // The key is now defineHandler's `rl:<route>:<scope>`; the scope is still
+    // (user, claim), the budget is still 5 a minute, and it still fails closed.
     expect(mocks.checkRateLimit).toHaveBeenCalledWith({
-      key: `test:rl:mint:${CONSUMER_ID}:${CLAIM_ID}`,
+      key: `test:rl:reward-claims.token:${CONSUMER_ID}:${CLAIM_ID}`,
       limit: 5,
       windowSeconds: 60,
       failMode: "closed",
     });
+    expect(mocks.checkRateLimit.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.getClaim.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 
   it("returns 503 DEPENDENCY_UNAVAILABLE (not 429) when the limiter is down, without touching the claim", async () => {
@@ -326,10 +373,9 @@ describe("POST /api/v1/reward-claims/{claimId}/token", () => {
     const body = await response.json();
 
     expect(response.status).toBe(429);
-    expect(body.error).toMatchObject({
-      code: "RATE_LIMITED",
-      message: "Too many code requests. Please wait a moment.",
-    });
+    // The sentence is defineHandler's shared 429 copy now; the code, the status
+    // and Retry-After are the contract.
+    expect(body.error.code).toBe("RATE_LIMITED");
     expect(response.headers.get("Retry-After")).toBe("42");
     expect(mocks.getClaim).not.toHaveBeenCalled();
     expect(mocks.mintRedemptionToken).not.toHaveBeenCalled();

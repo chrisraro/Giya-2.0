@@ -118,6 +118,76 @@ describe("POST /api/v1/redemptions/validate - suspension envelope", () => {
   });
 });
 
+// Every refusal validateRedemptionAsStaff can return, with the status doc 35
+// section 12 registers for it. Written out as literals rather than imported
+// from the route: this is a transcription of the service's outcomes (its own
+// gates plus every message validate_redemption_as raises in 0082), so a code
+// the route forgets shows up here as a 500 instead of passing by construction.
+// ACCOUNT_SUSPENDED, SELF_REDEMPTION_FORBIDDEN and CLAIM_ALREADY_CANCELLED all
+// did exactly that before this table existed.
+const DOMAIN_REFUSALS: ReadonlyArray<[code: string, status: number]> = [
+  ["UNAUTHENTICATED", 401],
+  ["FORBIDDEN", 403],
+  ["SELF_REDEMPTION_FORBIDDEN", 403],
+  ["CUSTOMER_BLACKLISTED", 403],
+  ["BUSINESS_SUSPENDED", 403],
+  ["ACCOUNT_SUSPENDED", 403],
+  ["CLAIM_ALREADY_REDEEMED", 409],
+  ["CLAIM_ALREADY_CANCELLED", 409],
+  ["CLAIM_INVALID_STATE", 409],
+  ["CLAIM_EXPIRED", 422],
+  ["REDEMPTION_TOKEN_INVALID", 422],
+  ["REDEMPTION_METHOD_INVALID", 422],
+  ["DEPENDENCY_UNAVAILABLE", 503],
+];
+
+describe("POST /api/v1/redemptions/validate - every domain refusal has a status", () => {
+  for (const [code, status] of DOMAIN_REFUSALS) {
+    it(`answers ${status} ${code}, with the service's own message`, async () => {
+      mocks.validateRedemptionAsStaff.mockResolvedValue({
+        ok: false,
+        code,
+        message: `copy for ${code}`,
+      });
+
+      const response = await callRoute();
+      const json = await response.json();
+
+      expect(response.status).toBe(status);
+      expect(json.error.code).toBe(code);
+      expect(json.error.message).toBe(`copy for ${code}`);
+    });
+  }
+
+  it("keeps 500 INTERNAL for an outcome the service could not name", async () => {
+    // mapValidateError's fallback: an RPC error that is not one of its raised
+    // messages (a real database fault) or a result of the wrong shape.
+    mocks.validateRedemptionAsStaff.mockResolvedValue({
+      ok: false,
+      code: "UNKNOWN",
+      message: "Something went wrong. Please try again.",
+    });
+
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(500);
+    // "UNKNOWN" is not a registered code (doc 13); the registered one is INTERNAL.
+    expect(json.error.code).toBe("INTERNAL");
+  });
+
+  it("answers 500 INTERNAL, without the fault's text, when the service throws", async () => {
+    mocks.validateRedemptionAsStaff.mockRejectedValue(new Error("relation does not exist"));
+
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(json.error.code).toBe("INTERNAL");
+    expect(JSON.stringify(json)).not.toContain("relation does not exist");
+  });
+});
+
 describe("POST /api/v1/redemptions/validate - who is asking, and how often", () => {
   it("names the SESSION user as the actor and defaults the method to qr", async () => {
     await callRoute({ token: "signed.jwt.token" });

@@ -50,6 +50,8 @@ create table public.user_consents (
 create index user_consents_user_idx on public.user_consents (user_id, page_slug, version desc);
 ```
 
+As built: the only writer is the account itself, through `insertLegalAcceptance` in `src/features/identity/server/legal-acceptance.ts`, as `insert ... on conflict (user_id, page_slug, version) do nothing`. The unique key above is what makes recording idempotent, so no migration was needed to record consent at sign-in (30 §2.1). `version` is the integer in `LEGAL_PAGE_VERSIONS` (`src/features/identity/consents.ts`), not yet `cms_pages.version`.
+
 ### A21.3 `consumers.scan_blocked_until` — source `../30-modules/37-fraud-detection.md` · [MVP] · ACCEPTED
 
 Durable cooldown for the consequences ladder step 2 (Redis is the fast path; Postgres is truth per D4).

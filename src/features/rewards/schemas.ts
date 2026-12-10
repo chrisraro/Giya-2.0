@@ -23,6 +23,15 @@ export const cancelClaimInputSchema = z.object({
 });
 export type CancelClaimActionInput = z.infer<typeof cancelClaimInputSchema>;
 
+// ------------------------------------------------------ mint-token route
+
+// Path params of POST /api/v1/reward-claims/{claimId}/token. The claim id goes
+// into a rate-limit key and a table read, so it is validated before either.
+export const claimTokenParamsSchema = z.object({
+  claimId: idSchema,
+});
+export type ClaimTokenParams = z.infer<typeof claimTokenParamsSchema>;
+
 // -------------------------------------------------------- validate route
 
 // supabase/migrations/0013_reward_claim_rpcs.sql's validate_redemption RPC

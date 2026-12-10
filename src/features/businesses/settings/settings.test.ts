@@ -122,6 +122,14 @@ beforeEach(() => {
     businesses: mocks.makeBuilder(),
   };
   table("business_staff").__result = { data: { business_id: OWN_BUSINESS, role: "owner" }, error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = table("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   table("businesses").__result = { data: businessRow(), error: null };
 
   mocks.from.mockImplementation((name: string) => table(name));
@@ -276,15 +284,30 @@ describe("actions: role gating", () => {
     expect(table("businesses").update).not.toHaveBeenCalled();
   });
 
-  it("asks the database for owner and manager only", async () => {
+  it("gates on owner and manager only, without picking the membership by role", async () => {
     await actions.saveBusinessProfile(VALID_INPUT);
 
-    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager"]);
+    // The role is checked on the one membership the query returns
+    // (resolve-owner-business.ts), not filtered in the query; the refusals
+    // below are the proof the list is applied.
+    expect(table("business_staff").in).not.toHaveBeenCalled();
     expect(BUSINESS_SETTINGS_ROLES).toEqual(["owner", "manager"]);
   });
 
-  it("refuses a marketing member, whose membership row the role filter excludes", async () => {
-    table("business_staff").__result = { data: null, error: null };
+  it("refuses a cashier, whose membership row DOES come back", async () => {
+    table("business_staff").__result = { data: { business_id: OWN_BUSINESS, role: "staff" }, error: null };
+
+    const result = await actions.saveBusinessProfile(VALID_INPUT);
+
+    expect(result.ok).toBe(false);
+    expect(table("businesses").update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a marketing member, whose membership row DOES come back", async () => {
+    table("business_staff").__result = {
+      data: { business_id: OWN_BUSINESS, role: "marketing" },
+      error: null,
+    };
 
     const result = await actions.saveBusinessProfile(VALID_INPUT);
 

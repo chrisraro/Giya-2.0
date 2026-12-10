@@ -2,11 +2,9 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { PortalShell } from "@/components/business/portal-shell";
 import { initialsOf, resolvePortalContext } from "@/features/businesses/server/portal-context";
-import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
-import { CASHIER_ROLES } from "@/features/businesses/staff/roles";
 import { resolveReviewerContext } from "@/features/receipts/review/access";
 import { countPendingReview } from "@/features/receipts/review/queue";
-import { createClient } from "@/lib/supabase/server";
+import { getRequestUser } from "@/lib/supabase/request-user";
 
 // Dashboard chrome (sidebar + topbar) for every /business/* portal page
 // EXCEPT onboarding, which lives outside this nested group and stays
@@ -21,17 +19,25 @@ import { createClient } from "@/lib/supabase/server";
 // enabled at all).
 //
 // The resolution itself is `resolvePortalContext`, which delegates to the
-// shared `resolveOwnerBusiness` (migration 0004's business_staff self-select
+// shared `resolveActiveMembership` (migration 0004's business_staff self-select
 // policy is what lets a signed-in user read their own membership rows). This
 // layout used to query `business_staff` inline; it no longer does, because the
 // dashboard page under it needs the same answer and two independent membership
 // queries in one request are two chances to disagree about the tenant.
+//
+// ONE MEMBERSHIP PER REQUEST. Everything this layout shows - business name,
+// role, navigation, review badge - and everything a page under it gates on
+// comes from the same `business_staff` row: among the caller's active ones,
+// the highest role (owner, manager, marketing, cashier), oldest as the
+// tie-break. There is no business switcher, so a person active in two
+// businesses gets the portal of the one where they hold the higher role, on
+// every screen. See `readMembership` in resolve-owner-business.ts.
 export default async function PortalLayout({ children }: { children: ReactNode }) {
-  const supabase = await createClient();
-
+  // Shared with the resolvers below through React's `cache`: one round trip to
+  // Supabase Auth for the whole render instead of one per resolver.
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await getRequestUser();
 
   if (!user) {
     // Belt and braces: middleware already redirects unauthenticated users
@@ -118,14 +124,19 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   const pendingReviewCount =
     reviewer === null ? null : await countPendingReview(reviewer.businessId);
 
-  // A cashier gets a redeem-only rail (onboarding spec 2026-11-10, section 1).
-  // Navigation only: every screen keeps its own role gate, and the dashboard
-  // sends a cashier on to the scanner itself.
-  const cashier = (await resolveStaffContext(CASHIER_ROLES)) !== null;
-
+  // The rail is drawn from the role in the SAME membership the name above came
+  // from. This used to be a separate "is the caller a cashier anywhere?"
+  // lookup, which for a person active in two businesses could answer about a
+  // different shop than `portal.business`: an owner who also cashiers
+  // elsewhere got a redeem-only rail under their own shop's name.
+  //
+  // A cashier gets a redeem-only rail (onboarding spec 2026-11-10, section 1)
+  // and the role-gated entries (QR codes, Receipt templates) follow the role
+  // too. Navigation only: every screen keeps its own role gate, and the
+  // dashboard sends a cashier on to the scanner itself.
   return (
     <PortalShell
-      role={cashier ? "staff" : null}
+      role={portal.role}
       pendingReviewCount={pendingReviewCount}
       userName={portal.displayName}
       userInitials={initialsOf(portal.displayName)}
