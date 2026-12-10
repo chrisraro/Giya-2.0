@@ -1,6 +1,9 @@
 "use server";
 
+import { isIP } from "node:net";
+
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
@@ -20,7 +23,13 @@ import {
   objectPathFromPublicUrl,
   oversizePhotoMessage,
 } from "./avatar";
-import { isConsentColumn, type ConsentColumn } from "./consents";
+import {
+  LEGAL_ACCEPTANCE_METADATA_KEY,
+  LEGAL_PAGE_SLUGS,
+  LEGAL_PAGE_VERSIONS,
+  isConsentColumn,
+  type ConsentColumn,
+} from "./consents";
 import {
   CONSENT_SAVE_FAILED,
   DEVICE_REMOVE_FAILED,
@@ -496,6 +505,88 @@ export async function saveConsent(column: string, value: boolean): Promise<Actio
   }
 
   revalidatePath("/profile/settings");
+  return { ok: true };
+}
+
+/**
+ * The first hop of X-Forwarded-For, if it really is an address.
+ *
+ * `user_consents.ip` is `inet`, so anything that is not an address fails the
+ * whole insert with 22P02 - and the header is caller-influenced text. A consent
+ * recorded without an IP is still a consent; a consent lost over a malformed
+ * header is not.
+ */
+async function requestIp(): Promise<string | null> {
+  const requestHeaders = await headers();
+  const candidate =
+    requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    requestHeaders.get("x-real-ip")?.trim() ||
+    "";
+  return isIP(candidate) === 0 ? null : candidate;
+}
+
+/**
+ * Records that the caller accepted the current Terms of Service and Privacy
+ * Policy: one immutable `user_consents` row per document (0002, A21.2).
+ *
+ * WHEN IT WRITES. Only on evidence that the sign-up checkbox was ticked:
+ *   * `confirmedInBrowser` - the form in THIS browser was submitted with the box
+ *     ticked (direct sign-up, or the OAuth round trip that carried the tick in
+ *     sessionStorage), or
+ *   * the auth user carries the acceptance in `user_metadata`, which is where
+ *     email sign-up stamps it for a confirmation link opened somewhere else.
+ * With neither it writes nothing and still answers ok. An account that arrived
+ * through /login's Google button never saw the checkbox, and a row for it would
+ * be a manufactured consent, which is worse than a missing one.
+ *
+ * Both signals are the user's own assertion. That is not a weakness to fence:
+ * consent IS the user's own assertion, and RLS (`user_id = auth.uid()`) already
+ * guarantees nobody can assert it for somebody else.
+ *
+ * THE VERSION COMES FROM THE SERVER, not from the caller, so a row can only
+ * ever name a version of the documents that actually exists.
+ *
+ * NO NEW GRANT WAS NEEDED: `user_consents_owner_insert` has been there since
+ * 0002. `ignoreDuplicates` makes the write `ON CONFLICT DO NOTHING`, which is
+ * both what keeps a repeat call from failing on the (user, page, version)
+ * unique key and what keeps the ORIGINAL `consented_at` - there is no update
+ * policy, so the first acceptance is the one on record.
+ */
+export async function recordLegalAcceptance({
+  confirmedInBrowser,
+}: {
+  confirmedInBrowser: boolean;
+}): Promise<ActionResult> {
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return NOT_SIGNED_IN;
+
+  const stampedAtSignup = Boolean(user.user_metadata?.[LEGAL_ACCEPTANCE_METADATA_KEY]);
+  if (confirmedInBrowser !== true && !stampedAtSignup) return { ok: true };
+
+  const ip = await requestIp();
+
+  const { error } = await supabase.from("user_consents").upsert(
+    LEGAL_PAGE_SLUGS.map((slug) => ({
+      user_id: user.id,
+      page_slug: slug,
+      version: LEGAL_PAGE_VERSIONS[slug],
+      ip,
+    })),
+    { onConflict: "user_id,page_slug,version", ignoreDuplicates: true },
+  );
+
+  if (error) {
+    return {
+      ok: false,
+      message: infrastructureFailure("legal acceptance insert failed", error, GENERIC_FAILURE),
+    };
+  }
+
   return { ok: true };
 }
 

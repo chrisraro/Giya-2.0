@@ -48,7 +48,7 @@ vi.mock("@/lib/supabase/service", () => ({
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("./server/notify", () => ({ sendStaffInviteEmail: vi.fn(async () => undefined) }));
+vi.mock("./server/notify", () => ({ sendStaffInviteEmail: vi.fn(async () => ({ sent: true })) }));
 
 const actions = await import("./actions");
 const { revalidatePath } = await import("next/cache");

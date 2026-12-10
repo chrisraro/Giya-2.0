@@ -9,7 +9,12 @@ import { SocialButtons } from "@/components/auth/social-buttons";
 import { CheckEmail } from "@/components/auth/check-email";
 import { PasswordField } from "@/components/auth/password-field";
 import { Captcha, CAPTCHA_ENABLED } from "@/components/auth/captcha";
-import { registerCurrentDevice } from "@/features/identity/actions";
+import { recordLegalAcceptance, registerCurrentDevice } from "@/features/identity/actions";
+import {
+  LEGAL_ACCEPTANCE_METADATA_KEY,
+  PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY,
+  newLegalAcceptance,
+} from "@/features/identity/consents";
 import { TextField } from "@/components/ui/text-field";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -20,6 +25,8 @@ const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
 type Role = "consumer" | "business";
 type SocialProvider = "google" | "facebook";
+
+const LEGAL_REQUIRED = "Please agree to the Terms of Service and Privacy Policy to continue.";
 
 const PROVIDER_LABEL: Record<SocialProvider, string> = {
   google: "Google",
@@ -119,6 +126,12 @@ export default function SignupPage() {
   const [submitting, setSubmitting] = React.useState(false);
   const [confirmationEmail, setConfirmationEmail] = React.useState("");
   const [captchaToken, setCaptchaToken] = React.useState("");
+  // Starts FALSE and nothing but the person's own click sets it. NPC Circular
+  // 2023-04: consent is an affirmative act, so a pre-ticked box is not consent
+  // and neither was the "By continuing you agree" sentence this replaced.
+  const [legalAccepted, setLegalAccepted] = React.useState(false);
+  const [legalError, setLegalError] = React.useState("");
+  const legalRef = React.useRef<HTMLInputElement>(null);
   const captchaRef = React.useRef<HCaptcha>(null);
   const roleCardRefs = React.useRef<Record<Role, HTMLDivElement | null>>({
     consumer: null,
@@ -164,6 +177,13 @@ export default function SignupPage() {
       setPasswordError("");
     }
 
+    // Checked with the fields rather than after them, so one submit reports
+    // everything that is missing instead of revealing it a tap at a time.
+    if (!legalAccepted) {
+      setLegalError(LEGAL_REQUIRED);
+      hasError = true;
+    }
+
     if (hasError) return;
 
     if (CAPTCHA_ENABLED && !captchaToken) {
@@ -186,7 +206,15 @@ export default function SignupPage() {
         email,
         password,
         options: {
-          data: { full_name: name, intended_role: role },
+          // The acceptance rides on the auth user from the first second. With
+          // email confirmation on there is no session yet, so `user_consents`
+          // cannot be written from here; recordLegalAcceptance turns this into
+          // the row once one exists.
+          data: {
+            full_name: name,
+            intended_role: role,
+            [LEGAL_ACCEPTANCE_METADATA_KEY]: newLegalAcceptance(),
+          },
           emailRedirectTo: `${window.location.origin}/auth/callback?next=${next}`,
           ...(captchaToken && { captchaToken }),
         },
@@ -232,6 +260,20 @@ export default function SignupPage() {
         console.error("[identity] device registration threw during sign-up", thrown);
       }
 
+      // There is a session, so the consent record can be written now rather
+      // than left riding on the auth user. Awaited so the navigation cannot
+      // cancel it; caught for the same reason as the device write above - the
+      // acceptance is already stamped on the account, and a failed insert must
+      // not strand somebody with a working account on the sign-up form.
+      try {
+        const recorded = await recordLegalAcceptance({ confirmedInBrowser: true });
+        if (!recorded.ok) {
+          console.error("[identity] legal acceptance was not recorded at sign-up");
+        }
+      } catch (thrown) {
+        console.error("[identity] legal acceptance threw during sign-up", thrown);
+      }
+
       router.push(next);
     } finally {
       setSubmitting(false);
@@ -252,6 +294,28 @@ export default function SignupPage() {
 
   async function handleSocial(provider: SocialProvider) {
     setSocialError("");
+
+    // The same gate as the email form: these buttons create an account too.
+    if (!legalAccepted) {
+      setLegalError(LEGAL_REQUIRED);
+      legalRef.current?.focus();
+      return;
+    }
+
+    // signInWithOAuth leaves this page and there is no metadata to stamp on an
+    // OAuth sign-up, so the tick is carried in sessionStorage for the round
+    // trip; /onboarding reads it and writes the consent record. Guarded: a
+    // browser with storage disabled throws here, and that must not block the
+    // sign-up itself.
+    try {
+      window.sessionStorage.setItem(
+        PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY,
+        JSON.stringify(newLegalAcceptance()),
+      );
+    } catch (thrown) {
+      console.error("[identity] could not carry the legal acceptance across sign-in", thrown);
+    }
+
     const supabase = createClient();
     const next = destinationFor(role);
     const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/$/, "");
@@ -279,17 +343,6 @@ export default function SignupPage() {
       subtitle="Join Giya in a minute."
       footer={
         <>
-          <p className="text-body-s text-on-surface-variant">
-            By continuing you agree to the{" "}
-            <Link href="/terms" className="text-primary hover:underline">
-              Terms of Service
-            </Link>{" "}
-            and{" "}
-            <Link href="/privacy" className="text-primary hover:underline">
-              Privacy Policy
-            </Link>
-            .
-          </p>
           <p className="text-body-m text-on-surface-variant">
             Already have an account?{" "}
             <Link href="/login" className="text-primary hover:underline">
@@ -312,6 +365,58 @@ export default function SignupPage() {
             }}
           />
         ))}
+      </div>
+      {/* ABOVE both ways of creating an account, not inside the email form: it
+          gates the social buttons as well, and a checkbox that sat between the
+          password field and "Create account" would read as belonging only to
+          that form. */}
+      <div className="flex flex-col gap-1">
+        <label
+          htmlFor="legal-acceptance"
+          className="flex min-h-12 cursor-pointer items-start gap-3 py-2 text-body-m text-on-surface"
+        >
+          <input
+            ref={legalRef}
+            id="legal-acceptance"
+            type="checkbox"
+            required
+            checked={legalAccepted}
+            aria-invalid={legalError ? true : undefined}
+            aria-describedby={legalError ? "legal-acceptance-error" : undefined}
+            onChange={(event) => {
+              setLegalAccepted(event.target.checked);
+              if (legalError) setLegalError("");
+            }}
+            className="mt-0.5 size-5 shrink-0 cursor-pointer accent-primary outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+          />
+          <span>
+            I agree to the{" "}
+            {/* New tab: following a link out of a half-filled form in the same
+                tab throws the form away. */}
+            <Link
+              href="/terms"
+              target="_blank"
+              rel="noopener"
+              className="text-primary underline-offset-2 hover:underline"
+            >
+              Terms of Service
+            </Link>{" "}
+            and{" "}
+            <Link
+              href="/privacy"
+              target="_blank"
+              rel="noopener"
+              className="text-primary underline-offset-2 hover:underline"
+            >
+              Privacy Policy
+            </Link>
+          </span>
+        </label>
+        {legalError ? (
+          <p id="legal-acceptance-error" role="alert" className="text-body-s text-error">
+            {legalError}
+          </p>
+        ) : null}
       </div>
       <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate>
         <TextField

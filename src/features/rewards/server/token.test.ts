@@ -328,3 +328,52 @@ describe("consumeRedemptionToken", () => {
     expect(redisMocks.del).not.toHaveBeenCalled();
   });
 });
+
+// The validate route has to learn WHICH business a token is for before it may
+// decide whether the caller is allowed to spend it. Reading must therefore be
+// free: no GETDEL, so a refused caller leaves the customer's code intact.
+describe("readRedemptionToken", () => {
+  beforeEach(() => {
+    redisMocks.setNx.mockReset().mockResolvedValue(true);
+    redisMocks.getDel.mockReset();
+    redisMocks.setGet.mockReset().mockResolvedValue(null);
+    redisMocks.del.mockReset().mockResolvedValue(1);
+  });
+
+  it("returns the signed payload WITHOUT consuming the token", async () => {
+    const { mintRedemptionToken, readRedemptionToken } = await import("./token");
+
+    const minted = await mintRedemptionToken("claim-1", "biz-1");
+    redisMocks.del.mockClear();
+    const payload = await readRedemptionToken(minted.token);
+
+    expect(payload).toEqual({ claimId: "claim-1", businessId: "biz-1", jti: minted.jti });
+    expect(redisMocks.getDel).not.toHaveBeenCalled();
+    expect(redisMocks.del).not.toHaveBeenCalled();
+  });
+
+  it("leaves the token consumable afterwards", async () => {
+    redisMocks.getDel.mockResolvedValue("claim-1");
+    const { mintRedemptionToken, readRedemptionToken, consumeRedemptionToken } =
+      await import("./token");
+
+    const minted = await mintRedemptionToken("claim-1", "biz-1");
+    await readRedemptionToken(minted.token);
+
+    await expect(consumeRedemptionToken(minted.token)).resolves.toMatchObject({
+      claimId: "claim-1",
+    });
+  });
+
+  it("rejects a tampered signature with the same single error code", async () => {
+    const { mintRedemptionToken, readRedemptionToken } = await import("./token");
+
+    const minted = await mintRedemptionToken("claim-1", "biz-1");
+    const parts = minted.token.split(".");
+    const tampered = `${parts[0]}.${parts[1]}.${parts[2]?.slice(0, -2)}zz`;
+
+    await expect(readRedemptionToken(tampered)).rejects.toMatchObject({
+      code: "REDEMPTION_TOKEN_INVALID",
+    });
+  });
+});

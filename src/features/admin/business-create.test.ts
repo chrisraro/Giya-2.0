@@ -19,18 +19,39 @@ const INPUT = {
   actorRole: "admin",
 };
 
+const NOW = new Date("2026-12-10T08:00:00.000Z");
+
 function harness(
   insertResult: { data: unknown; error: unknown },
-  inviteResult: unknown = { ok: true },
+  inviteResult: unknown = { ok: true, emailSent: true },
   auditError: unknown = null,
+  // What the "did this admin just create this?" read answers. Empty by default.
+  recentResult: { data: unknown; error: unknown } = { data: [], error: null },
 ) {
   const calls: {
     inserted: Record<string, unknown> | null;
     audits: Record<string, unknown>[];
     deletedId: string | null;
-  } = { inserted: null, audits: [], deletedId: null };
+    recentFilters: Array<[string, string, unknown]>;
+  } = { inserted: null, audits: [], deletedId: null, recentFilters: [] };
+
+  // The recent-duplicate read: select -> eq/gte filters -> limit, awaited.
+  function recentQuery() {
+    const chain: Record<string, unknown> = {};
+    for (const method of ["eq", "gte", "limit"]) {
+      chain[method] = (...args: unknown[]) => {
+        if (method !== "limit") calls.recentFilters.push([method, String(args[0]), args[1]]);
+        return chain;
+      };
+    }
+    chain.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+      Promise.resolve(recentResult).then(resolve, reject);
+    return chain;
+  }
+
   const supabase = {
     from: (table: string) => ({
+      select: () => recentQuery(),
       insert: (row: Record<string, unknown>) => {
         if (table === "audit_logs") {
           calls.audits.push(row);
@@ -48,7 +69,7 @@ function harness(
     }),
   };
   const inviteOwner = vi.fn(async () => inviteResult);
-  const deps = { supabase, inviteOwner, suffix: () => "abc123" } as never;
+  const deps = { supabase, inviteOwner, suffix: () => "abc123", now: () => NOW } as never;
   return { calls, inviteOwner, deps };
 }
 
@@ -134,6 +155,77 @@ describe("createBusinessWithOwner", () => {
     expect(outcome).toMatchObject({ ok: false, code: "WRITE_FAILED" });
     expect(inviteOwner).not.toHaveBeenCalled();
     expect(calls.deletedId).toBe("biz-9");
+  });
+
+  it("says the invite email went out when it did", async () => {
+    const { deps } = harness(CREATED, { ok: true, emailSent: true });
+
+    const outcome = await createBusinessWithOwner(INPUT, deps);
+
+    expect(outcome).toMatchObject({ ok: true, inviteEmailSent: true });
+  });
+
+  it("keeps the business and the invite, but says so, when the invite email could not be sent", async () => {
+    // Mutant: ignoring emailSent reported plain success and the admin screen
+    // said "an invite is on its way". Mutant the other way: treating it as
+    // INVITE_FAILED would delete a business whose owner invite row is valid.
+    const { calls, deps } = harness(CREATED, { ok: true, emailSent: false });
+
+    const outcome = await createBusinessWithOwner(INPUT, deps);
+
+    expect(outcome).toMatchObject({ ok: true, businessId: "biz-9", inviteEmailSent: false });
+    expect(calls.deletedId).toBeNull();
+  });
+
+  // No idempotency key reaches a server action, and the slug's random suffix
+  // means two submits never collide on anything: a double-click made two draft
+  // businesses and two owner invites.
+  describe("a repeat of the same create", () => {
+    it("refuses when this admin created a business of this name in the last 2 minutes", async () => {
+      const { calls, inviteOwner, deps } = harness(CREATED, { ok: true, emailSent: true }, null, {
+        data: [{ id: "biz-earlier" }],
+        error: null,
+      });
+
+      const outcome = await createBusinessWithOwner(INPUT, deps);
+
+      expect(outcome).toMatchObject({ ok: false, code: "DUPLICATE" });
+      expect(calls.inserted).toBeNull();
+      expect(calls.audits).toHaveLength(0);
+      expect(inviteOwner).not.toHaveBeenCalled();
+    });
+
+    it("looks for the same name, by the same admin, since two minutes ago - and nothing wider", async () => {
+      // Mutant: dropping the created_by filter would stop two admins (or one
+      // admin and a self-registering owner) from ever sharing a common name.
+      // Mutant: dropping the time bound would forbid the name forever.
+      const { calls, deps } = harness(CREATED);
+
+      await createBusinessWithOwner(INPUT, deps);
+
+      expect(calls.recentFilters).toEqual(
+        expect.arrayContaining([
+          ["eq", "name", "Kape Isarog"],
+          ["eq", "created_by", "admin-1"],
+          ["gte", "created_at", "2026-12-10T07:58:00.000Z"],
+        ]),
+      );
+    });
+
+    it("creates nothing when it cannot tell whether this is a repeat", async () => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { calls, inviteOwner, deps } = harness(CREATED, { ok: true, emailSent: true }, null, {
+        data: null,
+        error: { message: "read down" },
+      });
+
+      const outcome = await createBusinessWithOwner(INPUT, deps);
+
+      expect(outcome).toMatchObject({ ok: false, code: "WRITE_FAILED" });
+      expect(calls.inserted).toBeNull();
+      expect(inviteOwner).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
   });
 
   it("reports unavailable when there is no service client", async () => {

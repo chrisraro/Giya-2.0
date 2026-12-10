@@ -238,18 +238,104 @@ describe("the verification step really uploads (G1 section 2)", () => {
     expect(payload.get("businessId")).toBeNull();
   });
 
-  it("still reaches the dashboard when a document failed to upload", async () => {
-    // The business exists and register_business is not idempotent, so a failed
-    // document must not strand the merchant on a button that would create a
-    // second shop. Settings is where it gets re-added.
+  it("CRITICAL: a failed document is named on screen and the merchant is NOT sent on", async () => {
+    // This used to console.error the file name and push to the dashboard as if
+    // everything had saved, so a merchant learned their permit never arrived
+    // when an admin rejected the verification days later.
+    mocks.uploadVerificationDocument.mockResolvedValue({
+      ok: false,
+      message: "That file is larger than 20MB.",
+    });
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("mayors-permit.pdf"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("mayors-permit.pdf");
+    expect(alert).toHaveTextContent("That file is larger than 20MB.");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("lists only the documents that failed, not the ones that arrived", async () => {
+    mocks.uploadVerificationDocument
+      .mockResolvedValueOnce({ ok: true, documentId: "doc-1", storagePath: "biz/a.pdf" })
+      .mockResolvedValueOnce({ ok: false, message: "nope" });
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("arrived.pdf"), pickedFile("lost.pdf"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("lost.pdf");
+    expect(alert).not.toHaveTextContent("arrived.pdf");
+  });
+
+  it("CRITICAL: retrying re-sends only the failed document and never registers twice", async () => {
+    // register_business is not idempotent: a retry that went back through
+    // registration would create a second shop.
+    mocks.uploadVerificationDocument
+      .mockResolvedValueOnce({ ok: true, documentId: "doc-1", storagePath: "biz/a.pdf" })
+      .mockResolvedValueOnce({ ok: false, message: "nope" })
+      .mockResolvedValueOnce({ ok: true, documentId: "doc-2", storagePath: "biz/b.pdf" });
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("arrived.pdf"), pickedFile("lost.pdf"));
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try uploading again" }));
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/business/dashboard"));
+    expect(mocks.uploadVerificationDocument).toHaveBeenCalledTimes(3);
+    const retried = mocks.uploadVerificationDocument.mock.calls[2]?.[0] as FormData;
+    expect((retried.get("document") as File).name).toBe("lost.pdf");
+    expect(mocks.registerBusiness).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays put, still naming the file, when the retry fails too", async () => {
+    mocks.uploadVerificationDocument.mockResolvedValue({ ok: false, message: "nope" });
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("lost.pdf"));
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try uploading again" }));
+
+    await waitFor(() => expect(mocks.uploadVerificationDocument).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent("lost.pdf");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("an upload that throws is reported like one that was refused", async () => {
+    // A dropped connection rejects the action call. Unhandled, that left the
+    // button on "Setting up..." forever with the business already created.
+    mocks.uploadVerificationDocument.mockRejectedValue(new Error("Failed to fetch"));
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("lost.pdf"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("lost.pdf");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("lets the merchant go on without the document, but only when they say so", async () => {
+    // The business exists, so the wizard must never trap them: Settings is
+    // where a missing document gets re-added. The difference from before is
+    // that going on is now their decision, made knowing what is missing.
     mocks.uploadVerificationDocument.mockResolvedValue({ ok: false, message: "nope" });
     render(<OnboardingPage />);
     await advanceToFinish();
     pickDocuments(pickedFile());
-
     fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
 
-    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/business/dashboard"));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to dashboard" }));
+
+    expect(mocks.push).toHaveBeenCalledWith("/business/dashboard");
+    expect(mocks.registerBusiness).toHaveBeenCalledTimes(1);
   });
 
   it("removes a picked document from the list before it is ever uploaded", async () => {
@@ -280,16 +366,48 @@ describe("where the wizard leaves a newly registered merchant (G1 section 3)", (
     expect(mocks.push).not.toHaveBeenCalledWith("/business/pending-approval");
   });
 
-  it("still reaches the dashboard when only the hours write failed", async () => {
-    // The business was created. Stranding the merchant on the wizard would
-    // invite a second press of a button whose RPC is not idempotent.
+  it("CRITICAL: says the hours were not saved instead of navigating as if they were", async () => {
+    // The business was created, so there is nothing to re-run here (the
+    // registration RPC is not idempotent and there is no hours-only write on
+    // this screen). What the merchant gets is the truth and where to fix it.
     mocks.registerBusiness.mockResolvedValue({ ok: true, hoursSaved: false });
     render(<OnboardingPage />);
     await advanceToFinish();
 
     fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
 
-    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/business/dashboard"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/opening hours were not saved/i);
+    expect(alert).toHaveTextContent(/Settings/);
+    expect(mocks.push).not.toHaveBeenCalled();
+    // Nothing to retry when no document failed.
+    expect(screen.queryByRole("button", { name: "Try uploading again" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue to dashboard" }));
+    expect(mocks.push).toHaveBeenCalledWith("/business/dashboard");
+  });
+
+  it("keeps the hours notice up after a successful document retry", async () => {
+    // Both failed. Fixing the upload does not fix the hours, so the retry must
+    // not quietly navigate past the half that is still unsaved.
+    mocks.registerBusiness.mockResolvedValue({ ok: true, hoursSaved: false });
+    mocks.uploadVerificationDocument
+      .mockResolvedValueOnce({ ok: false, message: "nope" })
+      .mockResolvedValueOnce({ ok: true, documentId: "doc-1", storagePath: "biz/a.pdf" });
+    render(<OnboardingPage />);
+    await advanceToFinish();
+    pickDocuments(pickedFile("lost.pdf"));
+    fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try uploading again" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Try uploading again" })).toBeNull(),
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/opening hours were not saved/i);
+    expect(alert).not.toHaveTextContent("lost.pdf");
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it("does not navigate at all when registration failed", async () => {

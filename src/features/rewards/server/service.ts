@@ -7,7 +7,7 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 
-import { consumeRedemptionToken, RedemptionTokenError } from "./token";
+import { consumeRedemptionToken, readRedemptionToken, RedemptionTokenError } from "./token";
 import type { ActionResult } from "../types";
 
 // Thin orchestration over the two SECURITY DEFINER RPCs
@@ -180,6 +180,11 @@ function isValidateRedemptionRpcResult(value: unknown): value is ValidateRedempt
  * genuinely single-use. The customer can simply refresh a new token/QR and
  * try again; a burned token is never the customer's problem to work around,
  * it is the anti-replay guarantee doing its job.
+ *
+ * NOT THE ROUTE'S ENTRY POINT. That reasoning holds only once the caller is
+ * known to be someone allowed to spend the token; this function does not
+ * establish that before consuming. The HTTP route calls
+ * validateRedemptionAsStaff (below), which does, and then delegates here.
  */
 export async function validateRedemption(
   token: string,
@@ -317,6 +322,87 @@ export async function validateRedemption(
       redeemedAt: data.redeemed_at,
     },
   };
+}
+
+// --------------------------------------------------- validateRedemptionAsStaff
+
+// Doc 01 matrix, "Validate redemption (QR)": owner, manager and staff
+// (cashier). Marketing is excluded (doc 32: "Marketing role is excluded").
+// The same three roles validate_redemption_as (0082) accepts in SQL; that
+// check stays the last word, this one only has to run EARLIER than it can.
+const REDEEMING_ROLES = ["owner", "manager", "staff"] as const;
+
+/**
+ * The entry point for POST /api/v1/redemptions/validate: clears the caller,
+ * THEN hands over to validateRedemption above.
+ *
+ * WHY THIS EXISTS. validateRedemption consumes the single-use token first and
+ * leaves "is this caller staff of that business?" to the RPC at the very end.
+ * That ordering is right about replay and wrong about who is asking: any
+ * signed-in account that saw a customer's QR could POST it, get FORBIDDEN from
+ * the RPC, and have burned the code on the way - the customer is refused at
+ * the counter and nothing was redeemed. So the membership question is asked
+ * here, on a token that has only been READ (signature and expiry, no Redis),
+ * and a caller who fails it never reaches the GETDEL.
+ *
+ * `payload.businessId` is trustworthy for this purpose because the signature
+ * covers it and the token route only ever mints it from the claim's own
+ * business. It is used to decide who may SPEND the token, nothing more; the
+ * RPC still re-derives the business from the claim row by table truth.
+ *
+ * Service-role read, like the suspension reads above: it is filtered to this
+ * one (business, user) pair and must not depend on which rows the caller's
+ * own RLS happens to expose. Fails CLOSED - an unanswerable membership
+ * question refuses without consuming, so the customer can simply be scanned
+ * again once the read recovers.
+ *
+ * `userId` is the session user the route already verified; it is passed in
+ * rather than re-read for the reason claimReward's header gives.
+ */
+export async function validateRedemptionAsStaff(
+  token: string,
+  method: "qr" | "manual_code",
+  userId: string,
+): Promise<ActionResult<ValidateRedemptionData>> {
+  let payload;
+  try {
+    payload = await readRedemptionToken(token);
+  } catch (err) {
+    if (err instanceof RedemptionTokenError) {
+      const mapped = mapValidateError("REDEMPTION_TOKEN_INVALID");
+      return { ok: false, message: mapped.message, code: mapped.code };
+    }
+    throw err;
+  }
+
+  const serviceClient = createServiceRoleClient();
+  if (serviceClient === null) {
+    console.error(
+      "[rewards/service] SUPABASE_SERVICE_ROLE_KEY is not configured; cannot verify who is validating a redemption",
+    );
+    return { ok: false, message: GENERIC_VALIDATE_ERROR, code: "DEPENDENCY_UNAVAILABLE" };
+  }
+
+  const { data: membership, error: membershipError } = await serviceClient
+    .from("business_staff")
+    .select("role")
+    .eq("business_id", payload.businessId)
+    .eq("user_id", userId)
+    .eq("status", "active")
+    .in("role", [...REDEEMING_ROLES])
+    .limit(1);
+
+  if (membershipError !== null) {
+    console.error("[rewards/service] could not read staff membership for a redemption", membershipError);
+    return { ok: false, message: GENERIC_VALIDATE_ERROR, code: "DEPENDENCY_UNAVAILABLE" };
+  }
+
+  if (membership === null || membership.length === 0) {
+    const mapped = mapValidateError("FORBIDDEN");
+    return { ok: false, message: mapped.message, code: mapped.code };
+  }
+
+  return validateRedemption(token, method);
 }
 
 // ---------------------------------------------------------------- cancelClaim

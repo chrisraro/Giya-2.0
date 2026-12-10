@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ShopImage } from "@/components/consumer/shop-image";
 import { Card } from "@/components/ui/card";
 import type { BusinessSummary } from "@/features/businesses/server/public-repo";
 import { cn } from "@/lib/utils";
@@ -39,8 +40,8 @@ export function BusinessCard({ business }: { business: BusinessSummary }) {
       >
         <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-container text-title-m text-on-primary-container">
           {business.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element -- external merchant-hosted image, next/image domain allowlisting not set up for this slice
-            <img src={business.logoUrl} alt="" className="h-full w-full object-cover" />
+            // size-11 = 44px. alt="" because the name is the next element.
+            <ShopImage src={business.logoUrl} alt="" size={44} className="h-full w-full object-cover" />
           ) : (
             business.name.charAt(0).toUpperCase()
           )}

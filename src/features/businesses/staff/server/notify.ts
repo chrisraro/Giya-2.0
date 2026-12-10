@@ -62,6 +62,9 @@ const ROLE_LABEL: Record<BusinessRole, string> = {
 };
 
 export interface StaffInviteEmailInput {
+  /** The `business_staff` row this email announces. Only ever used to name the
+   * invite in a failure log, so the log does not have to carry the address. */
+  readonly staffId: string;
   readonly to: string;
   readonly businessName: string;
   readonly role: BusinessRole;
@@ -91,8 +94,20 @@ export interface StaffInviteEmailInput {
  * INVITE_DUPLICATE rather than regenerating its token, so doc 32 §7.1's
  * dedicated "Resend" roster action (distinct from C1's "permanently
  * bricked after expiry/revoke" bug, which this DOES fix) is not built.
+ *
+ * BEST-EFFORT IS NOT THE SAME AS SILENT. This used to return void, so a
+ * failed send was indistinguishable from a delivered one and every caller
+ * told its user an invite was on its way. It now returns what happened; the
+ * caller still keeps the row either way, but it can no longer claim an email
+ * that did not go out.
  */
-export async function sendStaffInviteEmail(input: StaffInviteEmailInput): Promise<void> {
+export type StaffInviteEmailResult =
+  | { readonly sent: true }
+  | { readonly sent: false; readonly reason: string };
+
+export async function sendStaffInviteEmail(
+  input: StaffInviteEmailInput,
+): Promise<StaffInviteEmailResult> {
   const origin = resolveOrigin();
   const inviteHref = `/invite/${input.token}`;
 
@@ -128,10 +143,18 @@ export async function sendStaffInviteEmail(input: StaffInviteEmailInput): Promis
   });
 
   if (!result.ok) {
+    // Named by invite id, not by address: an email address is personal data
+    // and this line outlives the invite. The id finds the same row. The
+    // provider's own error text is scrubbed too, because Resend quotes the
+    // rejected `to` back in some of its messages.
+    const reason = result.reason.replaceAll(input.to, "[recipient]");
     console.error(
-      `[businesses/staff/notify] staff_invite send to ${input.to} failed: ${result.reason}`,
+      `[businesses/staff/notify] staff_invite send for invite ${input.staffId} failed: ${reason}`,
     );
+    return { sent: false, reason };
   }
+
+  return { sent: true };
 }
 
 function roleLabel(role: BusinessRole): string {

@@ -577,8 +577,11 @@ async function commitInvite(args: CommitInviteArgs): Promise<ActionResult<StaffR
   }
 
   // Best-effort, see notify.ts's header: the row (audited above) is the
-  // source of truth, this is a courtesy.
-  await args.deps.sendInviteEmail({
+  // source of truth, so a failed send does NOT undo it. It is reported,
+  // though: `emailSent: false` is what stops the roster and the admin create
+  // flow from saying an invite is on its way when nothing left the building.
+  const email = await args.deps.sendInviteEmail({
+    staffId: args.row.id,
     to: args.input.email,
     businessName: args.business.name,
     role: args.input.role,
@@ -586,7 +589,7 @@ async function commitInvite(args: CommitInviteArgs): Promise<ActionResult<StaffR
     newAccountSetupLink: args.resolved.actionLink,
   });
 
-  return { ok: true, data: mapRow(args.row) };
+  return { ok: true, data: mapRow(args.row), emailSent: email.sent };
 }
 
 /** Revokes a pending invite. Same target-role restriction as inviting

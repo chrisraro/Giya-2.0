@@ -1,15 +1,25 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Doc 13 error envelope + doc 30 section 2.8: BUSINESS_SUSPENDED (raised by
-// service.validateRedemption's suspension gate) must reach the client as a
-// 403 with the registered code, not fall through to a generic 500 - this is
-// the "surfaced through the existing error envelope" half of the brief's
-// requirement 4.
+// POST /api/v1/redemptions/validate. Two contracts are pinned here:
+//
+//   1. Doc 13 error envelope + doc 30 section 2.8: a domain refusal raised by
+//      the service (BUSINESS_SUSPENDED and friends) reaches the client with its
+//      registered code and status, not a generic 500.
+//   2. The route is a money path built on defineHandler: session, then a
+//      per-user rate limit that fails CLOSED, then the body, then the service.
+//      Before this, the route had no limiter at all and could be hammered.
+//
+// The "non-staff caller leaves the token unconsumed" ordering lives one layer
+// down, in src/features/rewards/server/service.validate-order.test.ts, because
+// that rule is the service's, not the handler's.
+
+vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
-  validateRedemption: vi.fn(),
+  checkRateLimit: vi.fn(),
+  validateRedemptionAsStaff: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -17,14 +27,23 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: { getUser: mocks.getUser },
   })),
 }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.checkRateLimit }));
+vi.mock("@/lib/redis", () => ({
+  redisKey: (...parts: string[]) => `test:${parts.join(":")}`,
+  setNx: vi.fn(),
+  get: vi.fn(),
+  set: vi.fn(),
+  del: vi.fn(async () => 1),
+}));
 
 vi.mock("@/features/rewards/server/service", () => ({
-  validateRedemption: mocks.validateRedemption,
+  validateRedemptionAsStaff: mocks.validateRedemptionAsStaff,
 }));
 
 const { POST } = await import("./route");
 
 const USER_ID = "11111111-1111-4111-8111-111111111111";
+const LIMIT_OK = { ok: true, remaining: 29, resetSeconds: 60 };
 
 function mockAuthed() {
   mocks.getUser.mockResolvedValue({ data: { user: { id: USER_ID } } });
@@ -33,19 +52,31 @@ function mockAuthed() {
 async function callRoute(body: unknown = { token: "signed.jwt.token" }) {
   const request = new NextRequest("http://localhost/api/v1/redemptions/validate", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return POST(request);
 }
 
+const REDEEMED = {
+  ok: true,
+  data: {
+    claimId: "claim-1",
+    rewardName: "Free Coffee",
+    consumerName: "Juan",
+    redeemedAt: "2026-07-25T12:00:00.000Z",
+  },
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthed();
+  mocks.checkRateLimit.mockResolvedValue(LIMIT_OK);
+  mocks.validateRedemptionAsStaff.mockResolvedValue(REDEEMED);
 });
 
 describe("POST /api/v1/redemptions/validate - suspension envelope", () => {
   it("CRITICAL: maps BUSINESS_SUSPENDED to 403 with the registered code, not a generic 500", async () => {
-    mocks.validateRedemption.mockResolvedValue({
+    mocks.validateRedemptionAsStaff.mockResolvedValue({
       ok: false,
       code: "BUSINESS_SUSPENDED",
       message: "Redemptions are paused for this business account.",
@@ -56,10 +87,12 @@ describe("POST /api/v1/redemptions/validate - suspension envelope", () => {
 
     expect(response.status).toBe(403);
     expect(json.error.code).toBe("BUSINESS_SUSPENDED");
+    expect(json.error.message).toBe("Redemptions are paused for this business account.");
+    expect(typeof json.error.request_id).toBe("string");
   });
 
   it("maps DEPENDENCY_UNAVAILABLE to 503 (the suspension read-failure case)", async () => {
-    mocks.validateRedemption.mockResolvedValue({
+    mocks.validateRedemptionAsStaff.mockResolvedValue({
       ok: false,
       code: "DEPENDENCY_UNAVAILABLE",
       message: "Something went wrong. Please try again.",
@@ -71,18 +104,98 @@ describe("POST /api/v1/redemptions/validate - suspension envelope", () => {
   });
 
   it("still returns 200 for a successful, unsuspended redemption (the negative case)", async () => {
-    mocks.validateRedemption.mockResolvedValue({
-      ok: true,
-      data: {
-        claimId: "claim-1",
-        rewardName: "Free Coffee",
-        consumerName: "Juan",
-        redeemedAt: "2026-07-25T12:00:00.000Z",
-      },
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(200);
+    // The scanner (redeem-scanner.tsx) reads exactly these snake_case keys.
+    expect(json.data).toEqual({
+      claim_id: "claim-1",
+      reward_name: "Free Coffee",
+      consumer_name: "Juan",
+      redeemed_at: "2026-07-25T12:00:00.000Z",
     });
+  });
+});
+
+describe("POST /api/v1/redemptions/validate - who is asking, and how often", () => {
+  it("names the SESSION user as the actor and defaults the method to qr", async () => {
+    await callRoute({ token: "signed.jwt.token" });
+
+    expect(mocks.validateRedemptionAsStaff).toHaveBeenCalledWith("signed.jwt.token", "qr", USER_ID);
+  });
+
+  it("refuses a signed-out caller with 401 before the limiter or the service run", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: null } });
 
     const response = await callRoute();
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(401);
+    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
+    expect(mocks.validateRedemptionAsStaff).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits per user and fails CLOSED (the limit is the control on a money path)", async () => {
+    await callRoute();
+
+    expect(mocks.checkRateLimit).toHaveBeenCalledTimes(1);
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: `test:rl:redemptions.validate:user:${USER_ID}`,
+        failMode: "closed",
+      }),
+    );
+  });
+
+  it("answers 429 with Retry-After and never reaches the service when over the limit", async () => {
+    mocks.checkRateLimit.mockResolvedValue({ ok: false, remaining: 0, resetSeconds: 17 });
+
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(json.error.code).toBe("RATE_LIMITED");
+    expect(response.headers.get("Retry-After")).toBe("17");
+    // Mutant: checking the limit AFTER the service would burn the token first.
+    expect(mocks.validateRedemptionAsStaff).not.toHaveBeenCalled();
+  });
+
+  it("answers 503, not 429, and never reaches the service when the limiter is down", async () => {
+    mocks.checkRateLimit.mockResolvedValue({
+      ok: false,
+      remaining: 0,
+      resetSeconds: 60,
+      unavailable: true,
+    });
+
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(json.error.code).toBe("DEPENDENCY_UNAVAILABLE");
+    expect(mocks.validateRedemptionAsStaff).not.toHaveBeenCalled();
+  });
+
+  it("maps FORBIDDEN (not staff of the token's business) to 403", async () => {
+    mocks.validateRedemptionAsStaff.mockResolvedValue({
+      ok: false,
+      code: "FORBIDDEN",
+      message: "You do not have permission to validate for this business.",
+    });
+
+    const response = await callRoute();
+    const json = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(json.error.code).toBe("FORBIDDEN");
+  });
+
+  it("rejects a body with no token as 422 without calling the service", async () => {
+    const response = await callRoute({});
+    const json = await response.json();
+
+    expect(response.status).toBe(422);
+    expect(json.error.code).toBe("VALIDATION_FAILED");
+    expect(mocks.validateRedemptionAsStaff).not.toHaveBeenCalled();
   });
 });

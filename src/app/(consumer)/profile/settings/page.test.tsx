@@ -21,6 +21,11 @@ vi.mock("@/features/identity/server/repo", () => ({
 vi.mock("@/features/identity/actions", () => ({
   saveConsent: mocks.saveConsent,
 }));
+// A `"use server"` module that reaches the service-role client; here it is only
+// the seam the delete control calls.
+vi.mock("@/features/account/actions", () => ({
+  deleteMyAccount: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
   redirect: (url: string) => {
@@ -101,6 +106,38 @@ describe("/profile/settings on a good read", () => {
     await renderSettings();
 
     expect(screen.getByRole("link", { name: /Profile/ })).toHaveAttribute("href", "/profile");
+  });
+});
+
+// RA 10173's access and erasure rights, as controls rather than as an email
+// address in a policy nobody reads.
+describe("/profile/settings data rights", () => {
+  it("offers a download of the consumer's own data", async () => {
+    await renderSettings();
+
+    expect(screen.getByRole("button", { name: "Download my data" })).toBeInTheDocument();
+  });
+
+  it("offers account deletion, locked until the confirmation word is typed", async () => {
+    await renderSettings();
+
+    expect(screen.getByRole("button", { name: "Delete my account" })).toBeDisabled();
+  });
+
+  it("CRITICAL: both stay available when the consents failed to load", async () => {
+    // A right that disappears whenever an unrelated read fails is not a right.
+    mocks.getMyConsents.mockResolvedValue({ ok: false });
+
+    await renderSettings();
+
+    expect(screen.getByRole("button", { name: "Download my data" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete my account" })).toBeInTheDocument();
+  });
+
+  it("links to the privacy policy that describes both", async () => {
+    await renderSettings();
+
+    expect(screen.getByRole("link", { name: /Privacy Policy/ })).toHaveAttribute("href", "/privacy");
   });
 });
 

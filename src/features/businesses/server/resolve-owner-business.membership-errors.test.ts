@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: { getUser: async () => ({ data: { user: { id: "u1" } } }) },
     from: () => {
       const b: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "in", "limit"]) b[m] = () => b;
+      for (const m of ["select", "eq", "in", "order", "limit"]) b[m] = () => b;
       b.maybeSingle = async () => mocks.membership;
       return b;
     },

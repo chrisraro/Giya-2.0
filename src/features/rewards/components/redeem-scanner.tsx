@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { BrowserQRCodeReader } from "@zxing/browser";
+// Type only. The decoder itself is `import()`ed when scanning starts (see the
+// camera effect), so it stays out of /business/redeem's initial JS.
 import type { IScannerControls } from "@zxing/browser";
 
 import { Button } from "@/components/ui/button";
@@ -72,6 +73,12 @@ export function mapCameraErrorMessage(error: unknown): string {
   }
   return "Camera permission is needed to scan reward QR codes.";
 }
+
+/** Shown when the lazily loaded decoder chunk itself fails (offline, a deploy
+ * that retired the chunk). Distinct from the camera copy on purpose: sending a
+ * cashier to their browser's permission settings would fix nothing. */
+const SCANNER_LOAD_FAILED_MESSAGE =
+  "The scanner could not load. Check your connection and try again.";
 
 export interface RedeemSuccessCardProps extends RedeemSuccessResult {
   onScanNext: () => void;
@@ -240,33 +247,56 @@ export function RedeemScanner() {
   React.useEffect(() => {
     let cancelled = false;
 
-    const reader = new BrowserQRCodeReader();
+    // Loaded here, not at module scope: @zxing/browser is only needed once a
+    // camera is actually starting, and a static import put the whole decoder in
+    // the redeem route's initial JS. The browser caches the chunk, so "Scan
+    // next" and "Retry" pay for it once. The phase is already "starting", which
+    // covers the extra moment the first load takes.
+    import("@zxing/browser")
+      .then(
+        ({ BrowserQRCodeReader }) => {
+          // Unmounted (or restarted) while the chunk was in flight: never touch
+          // the camera for a session nobody is looking at.
+          if (cancelled) return;
 
-    reader
-      .decodeFromConstraints(
-        { video: { facingMode: "environment" } },
-        videoRef.current ?? undefined,
-        (result) => {
-          // The continuous-decode callback also fires a NotFoundException
-          // on every frame without a code in view - that is expected noise,
-          // not a failure, so only a successful `result` is ever acted on.
-          if (cancelled || !result) return;
-          void handleDecode(result.getText());
+          const reader = new BrowserQRCodeReader();
+
+          reader
+            .decodeFromConstraints(
+              { video: { facingMode: "environment" } },
+              videoRef.current ?? undefined,
+              (result) => {
+                // The continuous-decode callback also fires a NotFoundException
+                // on every frame without a code in view - that is expected
+                // noise, not a failure, so only a successful `result` is ever
+                // acted on.
+                if (cancelled || !result) return;
+                void handleDecode(result.getText());
+              },
+            )
+            .then((controls) => {
+              if (cancelled) {
+                controls.stop();
+                return;
+              }
+              controlsRef.current = controls;
+              setPhase("scanning");
+            })
+            .catch((cameraError: unknown) => {
+              if (cancelled) return;
+              setCameraMessage(mapCameraErrorMessage(cameraError));
+              setPhase("camera-error");
+            });
         },
-      )
-      .then((controls) => {
-        if (cancelled) {
-          controls.stop();
-          return;
-        }
-        controlsRef.current = controls;
-        setPhase("scanning");
-      })
-      .catch((cameraError: unknown) => {
-        if (cancelled) return;
-        setCameraMessage(mapCameraErrorMessage(cameraError));
-        setPhase("camera-error");
-      });
+        () => {
+          // The import itself rejected. Second argument of `.then`, not a
+          // trailing `.catch`, so a camera failure above can never be relabelled
+          // as a load failure.
+          if (cancelled) return;
+          setCameraMessage(SCANNER_LOAD_FAILED_MESSAGE);
+          setPhase("camera-error");
+        },
+      );
 
     return () => {
       cancelled = true;

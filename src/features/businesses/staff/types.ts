@@ -6,8 +6,15 @@ import type { BusinessRole } from "../server/resolve-owner-business";
 // rather than sharing one - see those files for why: each slice's `code` is
 // its own small vocabulary.
 
+//
+// `emailSent` is set only by the two invite-issuing paths (`inviteStaff`,
+// `inviteOwner`). An invite whose email could not be sent is still `ok: true`:
+// the row is written, audited and usable, so it is a success with a caveat
+// rather than a failure - but the caller must be able to SAY the caveat
+// instead of telling the inviter an email is on its way. Absent (every other
+// action) means "this action sends no email", not "sent".
 export type ActionResult<T = undefined> =
-  | { ok: true; data?: T }
+  | { ok: true; data?: T; emailSent?: boolean }
   | { ok: false; message: string; code?: StaffErrorCode };
 
 /**

@@ -42,17 +42,38 @@ export interface BusinessCreateDeps {
   inviteOwner: typeof inviteOwner;
   /** The random tail of the slug; injected so a test can pin it. */
   suffix: () => string;
+  /** The clock the repeat-submit window is measured from; injected for tests. */
+  now: () => Date;
 }
 
 export type CreateBusinessOutcome =
-  | { ok: true; businessId: string }
-  | { ok: false; code: "UNAVAILABLE" | "WRITE_FAILED" | "INVITE_FAILED"; message: string };
+  // `inviteEmailSent: false` is still a success: the business and its owner
+  // invite row both exist. It only stops the action from telling the admin an
+  // email is on its way when the provider refused it.
+  | { ok: true; businessId: string; inviteEmailSent: boolean }
+  | {
+      ok: false;
+      code: "UNAVAILABLE" | "WRITE_FAILED" | "INVITE_FAILED" | "DUPLICATE";
+      message: string;
+    };
 
 export function defaultCreateDeps(): BusinessCreateDeps | null {
   const supabase = createServiceRoleClient();
   if (supabase === null) return null;
-  return { supabase, inviteOwner, suffix: () => randomBytes(3).toString("hex") };
+  return {
+    supabase,
+    inviteOwner,
+    suffix: () => randomBytes(3).toString("hex"),
+    now: () => new Date(),
+  };
 }
+
+// How long a second "create" of the same name by the same admin is treated as
+// a repeat of the first rather than a new business. Long enough to cover a
+// double-click, a retry after a slow response and a re-submit from a stale
+// tab; short enough that an admin who really does want two shops of one name
+// only has to wait a moment (or give the second its branch name).
+const REPEAT_WINDOW_MS = 2 * 60 * 1000;
 
 /**
  * The same slug `private.register_business` (0003) builds: the name with
@@ -80,6 +101,43 @@ export async function createBusinessWithOwner(
   if (deps === null) {
     console.error("[admin/business-create] no service-role key: the business could not be written");
     return { ok: false, code: "UNAVAILABLE", message: "This is unavailable right now. Nothing was created." };
+  }
+
+  // REPEAT-SUBMIT GUARD. A server action carries no Idempotency-Key, and the
+  // slug's random tail means two submits of one form collide on nothing, so a
+  // double-click used to leave two draft businesses and two owner invites.
+  // This is the smallest fence that needs no SQL: refuse when THIS admin
+  // created a business of THIS name moments ago. Scoped to the admin so it
+  // never blocks someone else's shop of the same name.
+  //
+  // It is a read-then-write, so two requests that both read before either
+  // writes still get through; the form disabling its button while pending is
+  // what covers that literal same-instant case. Closing it properly is a
+  // unique index or an RPC, i.e. a migration.
+  const since = new Date(deps.now().getTime() - REPEAT_WINDOW_MS).toISOString();
+  const { data: recent, error: recentError } = await deps.supabase
+    .from("businesses")
+    .select("id")
+    .eq("name", input.name)
+    .eq("created_by", input.actorId)
+    .gte("created_at", since)
+    .limit(1);
+
+  if (recentError !== null) {
+    // Fails closed: creating without knowing is how the duplicate happens, and
+    // a refused create costs the admin one retry.
+    console.error("[admin/business-create] repeat-submit read failed", recentError);
+    return { ok: false, code: "WRITE_FAILED", message: "The business could not be created. Nothing was changed." };
+  }
+
+  if (recent !== null && recent.length > 0) {
+    return {
+      ok: false,
+      code: "DUPLICATE",
+      message:
+        "You created a business with this name a moment ago, so nothing new was created. " +
+        "Check the list; if you do want a second one, wait two minutes or give it a different name.",
+    };
   }
 
   const { data: created, error } = await deps.supabase
@@ -148,7 +206,9 @@ export async function createBusinessWithOwner(
     };
   }
 
-  return { ok: true, businessId: created.id };
+  // `emailSent` absent would mean the invite path stopped reporting it; read
+  // that as "not sent" so the admin is never told an email went out on a guess.
+  return { ok: true, businessId: created.id, inviteEmailSent: invite.emailSent === true };
 }
 
 /** The business types and cities the create form offers, or null when unreadable. */

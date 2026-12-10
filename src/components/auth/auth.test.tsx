@@ -93,6 +93,14 @@ beforeEach(() => {
   authMocks.resend.mockReset().mockResolvedValue({ data: {}, error: null });
 });
 
+// Signup now requires ticking the Terms and Privacy box before it submits
+// (recorded consent, Data Privacy Act), so every signup submit ticks it first.
+function submitSignup(): void {
+  const consent = screen.getByRole("checkbox", { name: /i agree/i }) as HTMLInputElement;
+  if (!consent.checked) fireEvent.click(consent);
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+}
+
 describe("SocialButtons", () => {
   it("renders accessible names for Google and Facebook", () => {
     render(<SocialButtons onGoogle={() => {}} onFacebook={() => {}} />);
@@ -237,14 +245,15 @@ describe("SignupPage submit", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     await waitFor(() => expect(authMocks.signUp).toHaveBeenCalled());
     expect(authMocks.signUp).toHaveBeenCalledWith({
       email: "jamie@shop.com",
       password: "secret123",
       options: expect.objectContaining({
-        data: { full_name: "Jamie Cruz", intended_role: "business" },
+        // The acceptance stamp rides along in the metadata; its timestamp is not pinned here.
+          data: expect.objectContaining({ full_name: "Jamie Cruz", intended_role: "business" }),
         emailRedirectTo: expect.stringContaining("/auth/callback?next=/business/onboarding"),
       }),
     });
@@ -259,7 +268,7 @@ describe("SignupPage submit", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     expect(await screen.findByText("Check your email")).toBeInTheDocument();
     expect(screen.getByText("jamie@shop.com")).toBeInTheDocument();
@@ -274,7 +283,7 @@ describe("SignupPage submit", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/onboarding"));
   });
@@ -288,7 +297,7 @@ describe("SignupPage submit", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     expect(await screen.findByText("Email address already in use")).toBeInTheDocument();
   });
@@ -302,7 +311,7 @@ describe("SignupPage submit", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     expect(
       await screen.findByText(
@@ -361,13 +370,13 @@ describe("captcha enabled", () => {
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jamie Cruz" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     expect(await screen.findByText("Please complete the captcha.")).toBeInTheDocument();
     expect(authMocks.signUp).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("mock-hcaptcha"));
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     await waitFor(() =>
       expect(authMocks.signUp).toHaveBeenCalledWith({
@@ -392,7 +401,7 @@ describe("captcha enabled", () => {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "jamie@shop.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
     fireEvent.click(screen.getByTestId("mock-hcaptcha"));
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    submitSignup();
 
     expect(await screen.findByText("Check your email")).toBeInTheDocument();
 

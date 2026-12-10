@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 
+import { ShopImage } from "@/components/consumer/shop-image";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -103,8 +104,16 @@ export default async function PublicBusinessPage({
     <main className="mx-auto max-w-md pb-32">
       <div className="relative h-40 w-full overflow-hidden bg-surface-container sm:h-48">
         {business.coverUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={business.coverUrl} alt="" className="h-full w-full object-cover" />
+          // The page is `max-w-md` (448px), so that is the widest this is ever
+          // painted. Eager: it is the first thing on the screen.
+          <ShopImage
+            src={business.coverUrl}
+            alt=""
+            fill
+            sizes="(min-width: 448px) 448px, 100vw"
+            eager
+            className="object-cover"
+          />
         ) : (
           <div className="h-full w-full bg-gradient-to-br from-primary to-primary-container" />
         )}
@@ -114,8 +123,14 @@ export default async function PublicBusinessPage({
         <div className="relative z-10 -mt-10 flex items-end justify-between gap-3">
           <div className="size-20 shrink-0 overflow-hidden rounded-full bg-surface-container-highest ring-4 ring-surface">
             {business.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={business.logoUrl} alt="" className="h-full w-full object-cover" />
+              // size-20 = 80px.
+              <ShopImage
+                src={business.logoUrl}
+                alt=""
+                size={80}
+                eager
+                className="h-full w-full object-cover"
+              />
             ) : (
               <div className="flex h-full w-full items-center justify-center bg-primary-container text-headline-s text-on-primary-container">
                 {business.name.charAt(0).toUpperCase()}
