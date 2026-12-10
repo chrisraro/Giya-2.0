@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { BottomNav } from "@/components/shell/bottom-nav";
+import { getRequestUser } from "@/lib/supabase/request-user";
 import { createClient } from "@/lib/supabase/server";
 
 // The consumer shell, and the consumer onboarding gate.
@@ -46,13 +47,15 @@ import { createClient } from "@/lib/supabase/server";
 // bounce a user back and forth forever. See the note on handleSkip in
 // `(auth)/onboarding/page.tsx`.
 export default async function ConsumerLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-
+  // One Supabase Auth round trip per render, shared with anything under this
+  // layout that asks through the same helper (src/lib/supabase/request-user.ts).
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await getRequestUser();
 
   if (user) {
+    const supabase = await createClient();
+
     // RLS profiles_owner_select scopes this to the caller's own row, so no
     // explicit user filter is needed for correctness; `.eq` is kept anyway so
     // the query says what it means and stays correct if a broader policy is

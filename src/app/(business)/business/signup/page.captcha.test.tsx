@@ -10,7 +10,10 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({ signUp: vi.fn(), push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
-vi.mock("@/features/identity/actions", () => ({ registerCurrentDevice: vi.fn() }));
+vi.mock("@/features/identity/actions", () => ({
+  registerCurrentDevice: vi.fn(),
+  recordLegalAcceptance: vi.fn(async () => ({ ok: true })),
+}));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { signUp: mocks.signUp, signInWithOAuth: vi.fn() } }),
 }));
@@ -26,6 +29,8 @@ vi.mock("@/components/auth/captcha", () => ({
 const Page = (await import("./page")).default;
 
 function fillAndSubmit() {
+  // The terms checkbox gates the form; page.test.tsx covers the gate itself.
+  fireEvent.click(screen.getByRole("checkbox", { name: /I agree to the Terms of Service/ }));
   fireEvent.change(screen.getByLabelText(/business email/i), { target: { value: "owner@example.com" } });
   fireEvent.change(screen.getByLabelText(/create password/i), { target: { value: "a-long-password" } });
   fireEvent.click(screen.getByRole("button", { name: /submit application/i }));

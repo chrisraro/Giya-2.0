@@ -19,7 +19,8 @@ create table public.profiles (
   updated_at    timestamptz not null default now(),
   created_by    uuid references auth.users(id),
   updated_by    uuid references auth.users(id),
-  deleted_at    timestamptz
+  deleted_at    timestamptz          -- written only by account deletion; public.anonymize_auth_user (0088)
+                                     -- refuses any user whose profile does not have it set
 );
 
 -- ============================================================ consumers
@@ -40,6 +41,9 @@ create table public.consumers (
 
 -- ============================================================ platform_admins
 -- RLS: P4 — select self + super_admin; writes via service role (super_admin surface).
+-- Trigger platform_admins_guard_last_super_admin (0089), BEFORE UPDATE OR DELETE: a change that takes
+--   a row out of the active super_admins takes an advisory lock and raises LAST_SUPER_ADMIN (P0001) when
+--   none would remain. The app's count-then-write guard cannot serialise two simultaneous demotions.
 create table public.platform_admins (
   user_id     uuid primary key references public.profiles(id) on delete cascade,
   role        text not null check (role in ('super_admin','admin','support')),
@@ -50,12 +54,22 @@ create table public.platform_admins (
 
 -- ============================================================ businesses
 -- The tenant root. RLS: P1 (staff read/write per role) + public read of active rows.
+-- Created by register_business (0003, the signed-in owner) or admin_create_business (0089, service_role
+--   only): an admin-created draft and its 'business.created' audit row in one transaction, behind an
+--   advisory lock on (actor, name). Raises CREATE_FORBIDDEN, DUPLICATE (same actor and name inside
+--   2 minutes) or SLUG_TAKEN. The owner invite is sent by the app afterwards.
 create table public.businesses (
   id               uuid primary key default uuid_generate_v7(),
   slug             text not null unique check (slug ~ '^[a-z0-9-]{3,60}$'),
   name             text not null check (char_length(name) between 2 and 120),
   status           text not null default 'draft'
                      check (status in ('draft','pending_verification','active','suspended','closed')),
+                     -- Written ONLY by service-role RPCs (no client role holds UPDATE on this column, 0033):
+                     --   submit_business_for_review, activate_business, reject_business_verification (0033);
+                     --   admin_approve_business (0085): draft|pending_verification -> active in one audited
+                     --     transaction, provisioning the default base rule (10000 centavos/point) when none exists;
+                     --   admin_close_business (0085): active -> closed. Hides the tenant from consumers, deletes
+                     --     nothing, and has no reverse edge. 'suspended' still has no writer.
   business_type_id uuid not null references public.ref_business_types(id),
   description      text check (char_length(description) <= 2000),
   logo_url         text,
@@ -80,6 +94,10 @@ create table public.businesses (
   plan_limits      jsonb not null default '{}',
   verified_at      timestamptz,
   suspended_reason text,
+  -- review aggregates (26 A21.4, migration 0090): only `published`, not-deleted reviews count.
+  -- Written by the trigger reviews_refresh_business_rating and by nothing else.
+  rating_avg       numeric(3,2) check (rating_avg between 1.00 and 5.00),
+  rating_count     integer not null default 0 check (rating_count >= 0),
   search_tsv       tsvector generated always as (
                      to_tsvector('simple', unaccent(coalesce(name,'') || ' ' || coalesce(description,'')))
                    ) stored
@@ -104,7 +122,7 @@ create table public.business_staff (
   role         text not null check (role in ('owner','manager','marketing','staff')),
   status       text not null default 'active' check (status in ('invited','active','disabled')),
   invited_email text,                     -- pre-signup invitations
-  invite_token  text unique,
+  invite_token  text unique,              -- secret; NOT selectable by anon/authenticated (0087), service role only
   invite_expires_at timestamptz,
   unique (business_id, user_id)
   -- +audit
@@ -113,6 +131,10 @@ create index business_staff_user_idx on public.business_staff (user_id) where st
 -- exactly-one-owner invariant:
 create unique index business_staff_one_owner
   on public.business_staff (business_id) where role = 'owner' and status = 'active';
+-- Column privileges (0087): client roles hold SELECT on every column EXCEPT invite_token, by
+-- column grant rather than table grant. `select *` through a client session is therefore a
+-- 42501; name the columns. A column added later is unreadable to clients until a migration
+-- grants it. Invite preview/accept look the token up on the service role.
 
 -- ============================================================ business_verifications
 -- One row per submission round. RLS: owner insert/read own; admin all (service).
@@ -135,7 +157,13 @@ create index bv_business_idx on public.business_verifications (business_id, crea
 create index bv_status_idx   on public.business_verifications (status) where status = 'pending';
 
 -- ============================================================ business_documents
--- Uploaded verification docs. RLS: owner CRUD own (until approved); admin read. Bucket: business-documents.
+-- Uploaded verification docs. Bucket: business-documents. As deployed (0011/0079/0083/0087):
+-- owner/manager INSERT and SELECT rows; no client UPDATE or DELETE on rows, ever (service role
+-- only). The stored OBJECT may be deleted by owner/manager only while the business is `draft`
+-- (still preparing, or sent back). From `pending_verification` on, an object a row points at is
+-- locked: during review an admin is reading it, and once `active`/`suspended`/`closed` it is the
+-- record the decision was made on. Adding documents stays allowed in every status. An object
+-- no row points at is always removable (the upload's orphan cleanup).
 create table public.business_documents (
   id              uuid primary key default uuid_generate_v7(),
   business_id     uuid not null references public.businesses(id) on delete cascade,
@@ -150,6 +178,7 @@ create table public.business_documents (
   -- +audit, +deleted_at
 );
 create index bd_business_idx on public.business_documents (business_id);
+create index bd_storage_path_idx on public.business_documents (storage_path);  -- 0087, delete-lock lookup
 
 -- ============================================================ business_customers
 -- The CRM row: consumer × business relationship. Created on first interaction.

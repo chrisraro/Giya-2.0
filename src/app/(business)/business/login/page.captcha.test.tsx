@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/features/identity/actions", () => ({ registerCurrentDevice: vi.fn() }));
+vi.mock("@/features/identity/actions", () => ({
+  registerCurrentDevice: vi.fn(),
+  resolveLegalAcceptance: async () => ({ needsAcceptance: false }),
+}));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     auth: {

@@ -46,7 +46,9 @@ const { revalidatePath } = await import("next/cache");
 type Builder = ReturnType<typeof mocks.makeBuilder>;
 
 const AUTH_USER = { id: "user-1" };
-const BUSINESS_STAFF_ROW = { business_id: "biz-1" };
+// The role is on the row because the resolver checks it there now: the gate is
+// asked of the one membership the query returns, not written into the query.
+const BUSINESS_STAFF_ROW = { business_id: "biz-1", role: "owner" };
 const BUSINESS_ROW = { id: "biz-1", slug: "kape-diaria", name: "Kape Diaria", status: "active" };
 
 let builders: Record<string, Builder>;
@@ -81,6 +83,14 @@ beforeEach(() => {
     product_addons: mocks.makeBuilder(),
   };
   table("business_staff").__result = { data: BUSINESS_STAFF_ROW, error: null };
+  // The membership read is a list now (the resolver ranks every active row and
+  // picks one), so awaiting this builder answers `[row]` for the single row a
+  // test sets, and `[]` for none.
+  const staffBuilder = table("business_staff");
+  staffBuilder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    const { data, error } = staffBuilder.__result as { data: unknown; error: unknown };
+    return Promise.resolve({ data: data === null ? [] : [data], error }).then(resolve, reject);
+  };
   table("businesses").__result = { data: BUSINESS_ROW, error: null };
   // Sane defaults for the tenant-check existence lookups (repo.ts
   // productExistsForBusiness / categoryExistsForBusiness): "found" unless a
@@ -845,13 +855,35 @@ describe("actions: suspended business cannot write", () => {
 });
 
 // Doc 01 matrix, "Manage categories/products": owner and manager only. The
-// role predicate lives in the membership query itself, so a cashier or a
-// marketing member matches no row and is refused exactly like a stranger.
+// role is checked on the caller's one membership (resolve-owner-business.ts),
+// so a cashier or a marketing member is refused exactly like a stranger. It is
+// deliberately NOT a predicate in the membership query any more: filtering by
+// role there let a person active in two businesses be resolved to a different
+// one depending on which roles were asked about.
 describe("menu actions are owner and manager only", () => {
-  it("scopes the membership read to owner and manager", async () => {
+  for (const role of ["marketing", "staff"]) {
+    it(`writes nothing for a ${role} member, whose membership row DOES come back`, async () => {
+      table("business_staff").__result = { data: { business_id: "biz-1", role }, error: null };
+
+      const result = await actions.createCategory({ name: "Drinks" });
+
+      expect(result.ok).toBe(false);
+      expect(table("menu_categories").insert).not.toHaveBeenCalled();
+    });
+  }
+
+  it("lets a manager through", async () => {
+    table("business_staff").__result = { data: { business_id: "biz-1", role: "manager" }, error: null };
+
+    const result = await actions.createCategory({ name: "Drinks" });
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("does not pick the membership by role", async () => {
     await actions.createCategory({ name: "Drinks" });
 
-    expect(table("business_staff").in).toHaveBeenCalledWith("role", ["owner", "manager"]);
+    expect(table("business_staff").in).not.toHaveBeenCalled();
   });
 
   it("writes nothing for a member whose role does not match", async () => {

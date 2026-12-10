@@ -30,7 +30,10 @@ interface RecordedQuery {
   range: [number, number] | null;
 }
 
-type Responder = (query: RecordedQuery) => { data: unknown; error: { message: string } | null };
+type Responder = (query: RecordedQuery) => {
+  data: unknown;
+  error: { message: string; code?: string } | null;
+};
 
 let queries: RecordedQuery[];
 let respond: Responder;
@@ -94,11 +97,13 @@ describe("ownership", () => {
       profiles: "id",
       consumers: "id",
       user_consents: "user_id",
+      marketing_consent_events: "user_id",
       user_devices: "user_id",
       receipts: "user_id",
       points_transactions: "consumer_id",
       reward_claims: "consumer_id",
       favorites: "user_id",
+      reviews: "consumer_id",
       loyalty_cards: "consumer_id",
       notifications: "user_id",
       business_customers: "consumer_id",
@@ -117,6 +122,112 @@ describe("ownership", () => {
       expect(query.columns, query.table).not.toContain("*");
       expect(query.columns.trim().length, query.table).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("the marketing email preference (migration 0091)", () => {
+  it("includes the current preference and its timestamped history", async () => {
+    respond = (query) => {
+      if (query.table === "consumers") return { data: { marketing_opt_in: true }, error: null };
+      if (query.table === "profiles") return { data: { id: USER_ID }, error: null };
+      if (query.table === "marketing_consent_events") {
+        return {
+          data: [{ opted_in: true, source: "settings", created_at: "2026-12-10T01:00:00Z" }],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    };
+
+    const result = await run();
+
+    expect(columnsOf("consumers")).toContain("marketing_opt_in");
+    expect(result.consumer).toEqual({ marketing_opt_in: true });
+    expect(result.marketing_consent_history).toEqual([
+      { opted_in: true, source: "settings", created_at: "2026-12-10T01:00:00Z" },
+    ]);
+  });
+
+  it("CRITICAL: still exports when the history table does not exist yet", async () => {
+    // The code deploys before the migration. A missing table means nothing is
+    // held, and must not fail everybody's access request.
+    respond = (query) => {
+      if (query.table === "marketing_consent_events") {
+        return { data: null, error: { code: "PGRST205", message: "Could not find the table" } };
+      }
+      return query.table === "profiles" || query.table === "consumers"
+        ? { data: { id: USER_ID }, error: null }
+        : { data: [], error: null };
+    };
+
+    const result = await run();
+
+    expect(result.marketing_consent_history).toEqual([]);
+    expect(result.truncated).toEqual([]);
+  });
+
+  it("CRITICAL: any other failure reading the history still fails the export", async () => {
+    respond = (query) => {
+      if (query.table === "marketing_consent_events") {
+        return { data: null, error: { code: "57014", message: "timeout" } };
+      }
+      return query.table === "profiles" || query.table === "consumers"
+        ? { data: { id: USER_ID }, error: null }
+        : { data: [], error: null };
+    };
+
+    await expect(run()).rejects.toThrow(/marketing_consent_events read failed/);
+  });
+});
+
+describe("the consumer's own reviews (migration 0090)", () => {
+  it("includes them, deleted and hidden ones too, without the moderation notes", async () => {
+    respond = (query) => {
+      if (query.table === "reviews") {
+        return { data: [{ id: "r-1", rating: 4, status: "removed", deleted_at: null }], error: null };
+      }
+      return query.table === "profiles" || query.table === "consumers"
+        ? { data: { id: USER_ID }, error: null }
+        : { data: [], error: null };
+    };
+
+    const result = await run();
+
+    expect(result.reviews).toEqual([{ id: "r-1", rating: 4, status: "removed", deleted_at: null }]);
+    const columns = columnsOf("reviews");
+    expect(columns).toEqual(expect.arrayContaining(["rating", "comment", "status", "deleted_at"]));
+    // Somebody else's words about the consumer, outside 0090's column grant.
+    for (const withheld of ["flagged_reason", "flagged_by", "removed_reason", "removed_by", "replied_by"]) {
+      expect(columns, withheld).not.toContain(withheld);
+    }
+  });
+
+  it.each(["PGRST205", "42P01"])(
+    "CRITICAL: still exports when the reviews table does not exist yet (%s)",
+    async (code) => {
+      respond = (query) => {
+        if (query.table === "reviews") return { data: null, error: { code, message: "no such table" } };
+        return query.table === "profiles" || query.table === "consumers"
+          ? { data: { id: USER_ID }, error: null }
+          : { data: [], error: null };
+      };
+
+      const result = await run();
+
+      expect(result.reviews).toEqual([]);
+      expect(result.truncated).toEqual([]);
+    },
+  );
+
+  it("CRITICAL: any other failure reading reviews still fails the export", async () => {
+    respond = (query) => {
+      if (query.table === "reviews") return { data: null, error: { code: "57014", message: "timeout" } };
+      return query.table === "profiles" || query.table === "consumers"
+        ? { data: { id: USER_ID }, error: null }
+        : { data: [], error: null };
+    };
+
+    await expect(run()).rejects.toThrow(/reviews read failed/);
   });
 });
 

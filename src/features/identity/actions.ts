@@ -1,9 +1,6 @@
 "use server";
 
-import { isIP } from "node:net";
-
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
@@ -23,13 +20,7 @@ import {
   objectPathFromPublicUrl,
   oversizePhotoMessage,
 } from "./avatar";
-import {
-  LEGAL_ACCEPTANCE_METADATA_KEY,
-  LEGAL_PAGE_SLUGS,
-  LEGAL_PAGE_VERSIONS,
-  isConsentColumn,
-  type ConsentColumn,
-} from "./consents";
+import { LEGAL_ACCEPTANCE_METADATA_KEY, isConsentColumn, type ConsentColumn } from "./consents";
 import {
   CONSENT_SAVE_FAILED,
   DEVICE_REMOVE_FAILED,
@@ -41,6 +32,11 @@ import {
 import { profileEditSchema, type ProfileEditInput } from "./profile-schema";
 import { canonicalizeAvatarImage, sniffImageFormat } from "./server/avatar-image";
 import { deleteDevice, registerDevice } from "./server/devices";
+import {
+  insertLegalAcceptance,
+  requestIp,
+  settleLegalAcceptance,
+} from "./server/legal-acceptance";
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
@@ -495,6 +491,26 @@ export async function saveConsent(column: string, value: boolean): Promise<Actio
   // to an index signature.
   const patch: Partial<Record<ConsentColumn, boolean>> = { [column]: value };
 
+  // TURNING MARKETING ON IS WRITTEN AS OFF, THEN ON. The consent record
+  // (`marketing_consent_events`, migration 0091) is written by a trigger when
+  // the column CHANGES, and email marketing sends reach only a recorded
+  // opt-in. An opt-in from before that record existed is already `true`, so
+  // writing `true` again would change nothing, record nothing, and leave the
+  // person out of every audience after they had just confirmed. For everyone
+  // else the first write is a no-op.
+  if (column === "marketing_opt_in" && value) {
+    const { error: resetError } = await supabase
+      .from("consumers")
+      .update({ marketing_opt_in: false })
+      .eq("id", user.id);
+    if (resetError) {
+      return {
+        ok: false,
+        message: infrastructureFailure("consent update failed", resetError, CONSENT_SAVE_FAILED),
+      };
+    }
+  }
+
   const { error } = await supabase.from("consumers").update(patch).eq("id", user.id);
 
   if (error) {
@@ -509,30 +525,12 @@ export async function saveConsent(column: string, value: boolean): Promise<Actio
 }
 
 /**
- * The first hop of X-Forwarded-For, if it really is an address.
- *
- * `user_consents.ip` is `inet`, so anything that is not an address fails the
- * whole insert with 22P02 - and the header is caller-influenced text. A consent
- * recorded without an IP is still a consent; a consent lost over a malformed
- * header is not.
- */
-async function requestIp(): Promise<string | null> {
-  const requestHeaders = await headers();
-  const candidate =
-    requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    requestHeaders.get("x-real-ip")?.trim() ||
-    "";
-  return isIP(candidate) === 0 ? null : candidate;
-}
-
-/**
  * Records that the caller accepted the current Terms of Service and Privacy
  * Policy: one immutable `user_consents` row per document (0002, A21.2).
  *
  * WHEN IT WRITES. Only on evidence that the sign-up checkbox was ticked:
  *   * `confirmedInBrowser` - the form in THIS browser was submitted with the box
- *     ticked (direct sign-up, or the OAuth round trip that carried the tick in
- *     sessionStorage), or
+ *     ticked (sign-up that returned a session, or /accept-terms), or
  *   * the auth user carries the acceptance in `user_metadata`, which is where
  *     email sign-up stamps it for a confirmation link opened somewhere else.
  * With neither it writes nothing and still answers ok. An account that arrived
@@ -568,17 +566,7 @@ export async function recordLegalAcceptance({
   const stampedAtSignup = Boolean(user.user_metadata?.[LEGAL_ACCEPTANCE_METADATA_KEY]);
   if (confirmedInBrowser !== true && !stampedAtSignup) return { ok: true };
 
-  const ip = await requestIp();
-
-  const { error } = await supabase.from("user_consents").upsert(
-    LEGAL_PAGE_SLUGS.map((slug) => ({
-      user_id: user.id,
-      page_slug: slug,
-      version: LEGAL_PAGE_VERSIONS[slug],
-      ip,
-    })),
-    { onConflict: "user_id,page_slug,version", ignoreDuplicates: true },
-  );
+  const error = await insertLegalAcceptance(supabase, user.id, await requestIp());
 
   if (error) {
     return {
@@ -588,6 +576,41 @@ export async function recordLegalAcceptance({
   }
 
   return { ok: true };
+}
+
+/**
+ * Settles the acceptance for a session that did NOT come through
+ * /auth/callback, and says whether the person still has to be asked.
+ *
+ * The callback does this itself for every PKCE and OAuth arrival. A password
+ * sign-in never touches the callback - it happens in the browser - so the
+ * sign-in pages call this once the session exists, and /onboarding calls it as
+ * the backstop for a session that predates the check.
+ *
+ * It records only on evidence (the stamp email sign-up left on the account) and
+ * never on its own initiative: an account with nothing on record and no stamp
+ * comes back `needsAcceptance: true`, and the caller sends it to /accept-terms
+ * to be asked. That is every account older than the checkbox, once.
+ *
+ * `needsAcceptance` is false when the answer is UNKNOWN (no session, a failed
+ * read). Sign-in must not be held up by a query that timed out, and the next
+ * sign-in asks again.
+ */
+export async function resolveLegalAcceptance(): Promise<{ needsAcceptance: boolean }> {
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return { needsAcceptance: false };
+
+  const outcome = await settleLegalAcceptance(supabase, user, {
+    claimedInBrowser: false,
+    ip: await requestIp(),
+  });
+
+  return { needsAcceptance: outcome === "needs_asking" };
 }
 
 /**

@@ -127,6 +127,14 @@ Tenant-scoped read of `audit_logs` (`audit_biz_idx`; RLS grants owner select whe
 - **Notes:** `business_customers.notes` — staff-visible only, "Never shown to the customer" helper text (21); editable by owner/manager; visible to marketing read-only with the list grant.
 - Export customers CSV [V1]: `exports` row `kind='customers_csv'` → same signed-URL flow as `../30-modules/31-admin-portal.md` §9.
 
+### 8.1 Reviews (`/business/reviews`) — owner/manager **(as built, 0090)**
+
+- Lists the business's live reviews, newest first, 20 per page (`list_reviews_for_business`, which re-checks membership in SQL). Each shows the reviewer's first name, never more.
+- **Reply:** one public reply per review, up to 1000 characters, editable (`reply_to_review`). It appears under the review on `/b/[slug]`.
+- **Report to Giya:** a reason, up to 1000 characters (`report_review`). A report does **not** hide the review; it stays visible until a Giya admin decides on `/admin/reviews`.
+- A business cannot edit, hide or delete a review. A review Giya has hidden is shown as hidden, with no controls.
+- Rate limits per user per hour: 60 replies, 20 reports. Schema and deviations: `../20-data/26-schema-amendments.md` A25.10.
+
 ## 9. Campaigns, points, rewards, loyalty — screens
 
 Engine semantics (state machine, stacking, eligibility, ledger) are owned by `../30-modules/34-campaign-engine.md` and `../30-modules/35-points-engine.md`; below is the UX contract. Create/edit: owner/manager/marketing; points rules & manual adjustments exclude marketing (matrix).
@@ -158,6 +166,7 @@ Wizard over `loyalty_programs`: `program_type` (visit_count / points_target / re
 - Composer: title/body (per-locale variants optional), deep-link target (business page/campaign/reward), **audience builder** writing `campaigns.audience` JSONB (segments, min_visits, cities, birthday_month) with a live **preview count** (`Preview recipients: 412` — server count over `business_customers` ∩ preference gates, debounced). Ad-hoc messages attach to a `promotion` campaign with `offer_kind='announcement'` (everything is a campaign — no side channel).
 - Send = campaign activation path F4 (`../10-architecture/10-system-architecture.md`): resolve audience → enqueue `notify.push` batches (500/job) → per-recipient `notifications` rows (kind `campaign_push`, `campaign_id` set) → delivery stats on the campaign detail (sent/delivered/failed/read from `notifications`). Preference gates (marketing_opt_in, push_enabled) enforced at fan-out **and** send (`../30-modules/30-platform-core.md` §5.5). Scheduled sends: `jobs.scheduled_at`.
 - Email campaigns: same composer, `notify.email` via Resend (`../30-modules/42-integrations.md`); per-campaign performance identical.
+  - **As built (2026-12-10, migration `0091`, `../20-data/26-schema-amendments.md` A25.9).** Email sends shipped ahead of the push composer, as a card on `/business/marketing` for the **owner and managers only** (the marketing role sees the screen but not the composer). Subject up to 120 characters, plain-text body up to 2,000, a preview and "send a test to myself". The audience is every customer of the business who turned on marketing emails; there is no audience builder yet and the business sees a count, never addresses. Limits, enforced in `public.send_email_campaign`: 2 sends per business in any rolling 7 days, 2,000 recipients per send. A double click is one send (the function is idempotent on the composer's request id). A send whose emails are still queued after 15 minutes shows a "Finish sending" button. Delivery stats (queued, sent, failed) come from `notifications` through `email_campaign_summaries`. Gated by the `email_marketing` feature flag (off by default); with the flag off, or with no `RESEND_API_KEY`, the card says "not available yet" and nothing is queued. Not built: scheduling, segments, open or click tracking, images.
 - **Facebook/Instagram connection** — owner or marketing only (matrix "Connect Meta/IG"; manager excluded): Meta Business OAuth per `../30-modules/42-integrations.md`; V1 enables **page insights read** (audience/engagement tiles in §11.2); content publishing is [SCALE].
 - **Scheduler calendar** (`/business/marketing/calendar`): month/week view of `campaigns.starts_at/ends_at` + scheduled sends; drag to reschedule (Server Action re-validating state machine). Mirrors social-scheduler mental models (Karla persona).
 
@@ -187,6 +196,7 @@ The counter flow (F2, `../10-architecture/10-system-architecture.md`). Marketing
 | Customers (view) | ✅ | ✅ | ✅ | ❌ |
 | Segments / notes edit | ✅ | ✅ | ❌ | ❌ |
 | Receipt review (own tenant) | ✅ | ✅ | ❌ | ❌ |
+| Reviews: read, reply, report (`/business/reviews`, as built 0090) | ✅ | ✅ | ❌ | ❌ |
 | Marketing sends | ✅ | ✅ | ✅ | ❌ |
 | Meta/IG connect | ✅ | ❌ | ✅ | ❌ |
 | Staff management | ✅ | 🟡 invite staff only | ❌ | ❌ |

@@ -158,6 +158,14 @@ Realtime drop → fall back to polling `GET /api/v1/me/receipts/{id}` every 5s (
 - One review per consumer per business (unique constraint): the write CTA becomes "Edit your review" when a row exists. Fields: `rating` 1–5, `comment` ≤2000, `photos` (max 3, compressed like receipts). `is_verified_customer` is server-set (≥1 approved receipt at review time) and renders a "Verified customer" badge. **Edit window:** app rule, 30 days from `created_at`; after that read-only (server-enforced).
 - List: `GET /api/v1/businesses/{businessId}/reviews?cursor=…` (`status='published'` only), business `reply_text` nested. Key: `['reviews','list',{businessId}]`.
 - Write: `POST/PATCH /api/v1/businesses/{businessId}/reviews` (auth). Moderation states `flagged/removed` are invisible here (author sees "under review" for own flagged row).
+- **As built (2026-12-10, migration 0090; deviations in `../20-data/26-schema-amendments.md` A25.10):**
+  - Only a consumer with points earned from a receipt at that business can review; a suspended consumer and the business's own team cannot. An ineligible signed-in consumer sees one sentence ("You can review this shop after your first approved receipt here."). The rule is enforced in the database, not the UI.
+  - `/b/[slug]` shows the average and count under the shop name, and a Reviews section with the five newest reviews and "Show more reviews". The list endpoint above exists as specified (public, keyset cursor, `limit` 1 to 20, default 5, 60/min per IP). Before 0090 is applied every read answers "No reviews yet" and the write controls are hidden.
+  - Writes are server actions (`src/features/reviews/actions.ts`) over the RPCs, not the `POST/PATCH` routes above; those routes are not built. Rate limits per user per hour: 10 saves, 10 deletes.
+  - No photos, no "Verified customer" badge (every reviewer is one), no query-key registry (the page is a server component; the form calls `router.refresh()`).
+  - `/discover` cards show the average from `businesses.rating_avg`, read in one query for the whole list.
+  - The reviewer is shown by first name only, and as "Giya member" when their display name is (or contains) part of their email address. An author whose review Giya hid sees a note saying so and can still delete it.
+  - The 30-day edit window is counted from the first post and also covers re-posting after a delete: a re-post is an edit of the same review (same date, same reply, same moderation state). After 30 days a deleted review cannot be replaced, and the page says so.
 
 ## Notifications inbox (`/notifications`) [MVP]
 

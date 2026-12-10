@@ -2,6 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 
+import { getRequestUser } from "@/lib/supabase/request-user";
 import { createClient } from "@/lib/supabase/server";
 
 // ===========================================================================
@@ -86,12 +87,15 @@ export function canActOnLadder(role: AdminRole): boolean {
  * it can never carry one caller's identity into another caller's render.
  */
 export const resolveAdminContext = cache(async function resolveAdminContext(): Promise<AdminContext | null> {
-  const supabase = await createClient();
-
+  // The session check is shared per render (request-user.ts). That shares the
+  // round trip to Supabase Auth and nothing else: the `platform_admins` read
+  // below is the authorization, and it still runs against the table.
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await getRequestUser();
   if (!user) return null;
+
+  const supabase = await createClient();
 
   const { data: admin, error } = await supabase
     .from("platform_admins")

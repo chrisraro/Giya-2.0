@@ -189,7 +189,7 @@ create index ai_usage_biz_day_idx on public.ai_usage_events (business_id, create
 
 ## Notes
 
-- **Receipts have no soft delete** — they are financial/fraud evidence. Consumer account deletion anonymizes `user_id` linkage per privacy runbook (`15-security.md`), never removes rows inside retention windows.
+- **Receipts have no soft delete** — they are financial/fraud evidence. Consumer account deletion anonymizes `user_id` linkage per privacy runbook (`15-security.md`), never removes rows inside retention windows. The **image** is a different matter: account deletion removes every object under the consumer's prefix in the `receipts` bucket (`15-security.md`, "As built, delete-my-account"), so a kept row's `image_path` (`not null`) may name an object that no longer exists. `image_hash` and `sha256` stay on the row.
 - **`receipts_number_unique`** allows re-submission after a rejection (rejected rows excluded) but blocks two live claims of the same receipt number at the same business.
 - **`halfvec(1024)`** (half-precision) halves index size vs `vector`; recall impact negligible for BGE-M3 — revisit only with eval data (`38`).
 - **Why one `embeddings` table** (not per-source): uniform retrieval query, single HNSW index, `business_id` filter for tenant scoping; polymorphic `source_id` is acceptable because rows are derived data — integrity is re-establishable by re-embedding (weekly consistency sweep deletes orphans, `39`).

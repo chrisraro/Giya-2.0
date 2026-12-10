@@ -17,6 +17,7 @@ describe("business status transitions", () => {
     ["pending_verification", "draft"], // reject_business_verification
     ["active", "suspended"], // doc 31 s4 (doc-only: no writer exists yet)
     ["suspended", "active"], // 0033 note: reinstated via admin (doc-only)
+    ["active", "closed"], // admin_close_business (0085)
   ];
 
   it.each(allowed)("allows %s -> %s", (from, to) => {
@@ -40,6 +41,10 @@ describe("business status transitions", () => {
   it("a suspended or closed tenant cannot be resubmitted for review", () => {
     expect(canBusinessTransition("suspended", "pending_verification")).toBe(false);
     expect(canBusinessTransition("closed", "pending_verification")).toBe(false);
+  });
+
+  it("a suspended tenant cannot be closed (closing restores portal access)", () => {
+    expect(canBusinessTransition("suspended", "closed")).toBe(false);
   });
 
   it("closed is terminal", () => {

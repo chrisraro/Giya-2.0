@@ -42,7 +42,7 @@ The single loop that proves the product: *business creates program → consumer 
 | Notifications | Push (FCM) + in-app inbox for: points awarded, reward claimed, receipt rejected |
 | Security | Everything in `15-security.md` marked MVP — RLS, rate limits, signed URLs, audit logs |
 
-**Explicitly not in MVP:** email marketing sends, AI assistant, RAG, campaign suggestions, Facebook/Instagram connections, reviews, referral/birthday/event campaign types, staff role, exports, Tremor-heavy analytics (basic charts only), offline mode beyond app-shell caching.
+**Explicitly not in MVP:** email marketing sends (built 2026-12-10 behind the `email_marketing` feature flag, off by default; see `../20-data/26-schema-amendments.md` A25.9), AI assistant, RAG, campaign suggestions, Facebook/Instagram connections, reviews (built 2026-12-10 without photos, migration 0090; see `../20-data/26-schema-amendments.md` A25.10), referral/birthday/event campaign types, staff role, exports, Tremor-heavy analytics (basic charts only), offline mode beyond app-shell caching.
 
 **Exit criteria:** 20+ verified pilot businesses; scan→award p95 < 60s; ≥70% receipts auto-approved; fraud leak < 1%; zero cross-tenant data access findings in RLS audit.
 

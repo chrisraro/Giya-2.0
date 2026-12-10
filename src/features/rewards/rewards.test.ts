@@ -325,6 +325,26 @@ describe("service.validateRedemption", () => {
     expect(mocks.serviceRpc).not.toHaveBeenCalled();
   });
 
+  // Anything consumeRedemptionToken throws that is NOT a RedemptionTokenError
+  // came from the single-use store (Redis), not from the token. That is an
+  // outage the cashier can retry through, not a fault in the request, and it
+  // used to escape as an exception and reach the client as a 500.
+  it("returns DEPENDENCY_UNAVAILABLE, still fail-closed, when the single-use store is unreachable", async () => {
+    mocks.consumeRedemptionToken.mockRejectedValue(new Error("redis: connection refused"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await service.validateRedemption(TOKEN);
+
+    expect(result).toEqual({
+      ok: false,
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "Something went wrong. Please try again.",
+    });
+    // Nothing is redeemed on a token whose single use could not be recorded.
+    expect(mocks.serviceRpc).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("maps a CLAIM_ALREADY_REDEEMED RPC error, with the token already consumed by that point", async () => {
     mocks.consumeRedemptionToken.mockResolvedValue({
       claimId: CLAIM_ID,

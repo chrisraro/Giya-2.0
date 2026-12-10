@@ -50,6 +50,8 @@ create table public.user_consents (
 create index user_consents_user_idx on public.user_consents (user_id, page_slug, version desc);
 ```
 
+As built: the only writer is the account itself, through `insertLegalAcceptance` in `src/features/identity/server/legal-acceptance.ts`, as `insert ... on conflict (user_id, page_slug, version) do nothing`. The unique key above is what makes recording idempotent, so no migration was needed to record consent at sign-in (30 §2.1). `version` is the integer in `LEGAL_PAGE_VERSIONS` (`src/features/identity/consents.ts`), not yet `cms_pages.version`.
+
 ### A21.3 `consumers.scan_blocked_until` — source `../30-modules/37-fraud-detection.md` · [MVP] · ACCEPTED
 
 Durable cooldown for the consequences ladder step 2 (Redis is the fast path; Postgres is truth per D4).
@@ -60,9 +62,11 @@ alter table public.consumers
 -- submit during cooldown → 403 CONSUMER_SCAN_BLOCKED (37)
 ```
 
-### A21.4 `businesses.rating_avg` + `businesses.rating_count` — source `../30-modules/33-consumer-pwa.md` · [V1] · ACCEPTED
+### A21.4 `businesses.rating_avg` + `businesses.rating_count` — source `../30-modules/33-consumer-pwa.md` · [V1] · ACCEPTED · migration `0090_reviews.sql` (written 2026-12-10, applied by the owner)
 
-Denormalized review aggregates maintained by the review service on publish/edit/remove, so business cards and ISR pages show ratings without aggregating `reviews` per render.
+Denormalized review aggregates, so business cards and ISR pages show ratings without aggregating `reviews` per render.
+
+**As built, one change from the sentence this replaced ("maintained by the review service"):** the columns are maintained by the trigger `reviews_refresh_business_rating` on `public.reviews`, in the same transaction as the write, and never by application code. A service that reads the rows and then writes an average has a race between two concurrent reviews; the trigger takes the business row lock (`FOR NO KEY UPDATE`, which does not block foreign-key inserts) and only then recomputes from the rows, so the second writer always sees the first. It recomputes rather than increments, so a value that was ever wrong heals on the next write. Only `published`, not-deleted reviews count.
 
 ```sql
 alter table public.businesses
@@ -335,8 +339,90 @@ create table public.events (
 );
 ```
 
+### A25.9 Email marketing sends — sources `../30-modules/32-business-portal.md` §11.1, `../30-modules/39-background-jobs.md` (`notify.email`), `../30-modules/42-integrations.md` (Resend) · [V1] · migration `0091_email_marketing_sends.sql` (written 2026-12-10, applied by the owner)
+
+Email marketing sends from the business portal. The canonical DDL is the migration; this entry records what it adds and where it departs from docs 23 and 25.
+
+**New tables**
+
+```sql
+-- One row per send. Immutable. Owner and manager of the business read their own rows (RLS);
+-- the only writer is public.send_email_campaign.
+create table public.email_campaigns (
+  id               uuid primary key default uuid_generate_v7(),
+  business_id      uuid not null references public.businesses(id) on delete cascade,
+  subject          text not null,     -- 1..120 characters, one line
+  body             text not null,     -- 1..2000 characters, plain text
+  recipient_count  integer not null,  -- 1..2000, the per-send cap
+  created_by       uuid references auth.users(id) on delete set null,
+  request_id       text not null,     -- the composer's id for this send; unique (business_id, request_id)
+  created_at       timestamptz not null default now()
+);
+
+-- Append-only record of every change to consumers.marketing_opt_in, written by a trigger
+-- on consumers. The owner of the row reads it (RLS); nobody edits it. Same idea as user_consents.
+create table public.marketing_consent_events (
+  id          uuid primary key default uuid_generate_v7(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  opted_in    boolean not null,
+  source      text not null check (source in ('settings','unsubscribe_link')),
+  created_at  timestamptz not null default now()
+);
+```
+
+**Changes to `notifications`**
+
+- `email_campaign_id uuid references email_campaigns(id) on delete cascade`, immutable after insert.
+- Unique index on `(email_campaign_id, user_id)` where `email_campaign_id is not null`. This is the per-campaign, per-recipient idempotency key: a campaign can hold one row per recipient, and the worker sends only rows still `pending`.
+- `kind` gains `campaign_push`. A `campaign_push` row always has `channel = 'email'` and always names its campaign (check constraint).
+
+**Functions** (all `SECURITY DEFINER`, `search_path = ''`, grants pinned in `supabase/tests/email_marketing_sends_0091_smoke.sql`)
+
+| Function | Caller | What it does |
+|---|---|---|
+| `send_email_campaign(business, subject, body, request_id)` | `authenticated` | One transaction, **idempotent on `request_id`**: the composer mints one id per form, and a second call with the same id (a double click, a retry) returns the first campaign with `replay: true` and writes nothing. Otherwise: caller is an active owner or manager; business is `active`; flag `email_marketing` is on; fewer than 2 sends in the last 7 days (serialized by a `FOR NO KEY UPDATE` lock on the business row, which does not block receipts or points for that shop); resolve the audience; insert the campaign, one `pending` `notifications` row per recipient, and one `audit_logs` row (`email_campaign.sent`). |
+| `email_campaign_audience_count(business)` | `authenticated` | The size of the audience. A number, never a list. |
+| `email_campaign_summaries(business)` | `authenticated` | The business's last 20 sends with queued, sent and failed counts. |
+| `unsubscribe_marketing(user)` | `service_role` | Sets `consumers.marketing_opt_in = false`. Idempotent; called by a `POST` to `/api/unsubscribe` after it verifies the signed link (a `GET` never calls it). |
+
+**The audience rule** (`private.email_campaign_audience`): a `business_customers` row for the business that is not `blacklisted`; `consumers.marketing_opt_in` and `consumers.email_enabled` both true; at least one recorded opt-in in `marketing_consent_events`; profile not suspended and not soft-deleted; auth user not deleted, not banned, with a confirmed email address. Capped at 2,000 per send, most recent visitors first.
+
+**Deviations from the canonical docs**
+
+1. `25-schema-platform.md` sketches `notifications.campaign_id → campaigns`, and `32-business-portal.md` §11.1 attaches an ad-hoc message to a `promotion` campaign with `offer_kind = 'announcement'`. This build does neither: a send is an `email_campaigns` row and the link column is `notifications.email_campaign_id`. Reason: `campaigns` is the public offer model, with a lifecycle and earning rules, and rows in it appear on the business's public page. A one-off email is a message, not an offer. If the composer in §11.1 is built later, `email_campaigns` can gain a `campaign_id`.
+2. `39-background-jobs.md` batches 500 notifications per `notify.email` job. Marketing sends use 100, which is what one worker run sends comfortably in the queue's 60 second budget. The dedupe key is `{email_campaign_id}:{batch_no}` as doc 39 says.
+3. An opt-in that predates this migration has no row in `marketing_consent_events`, so it is not in any audience until the consumer confirms it. This is deliberate: the consent wording changed to name email from shops, and a preference with no recorded timestamp is not a recorded consent. The preferences screen agrees with the audience: for such a consumer the switch is shown off with one line asking them to turn it on again, and turning marketing on is always written as off then on so the trigger records it.
+4. Unsubscribe is global (it clears `consumers.marketing_opt_in`), as `42-integrations.md` specifies. There is no per-business opt-out.
+5. `30-platform-core.md` §5.3 gives `campaign_push` the channels push, in_app and email. Only email is written. The consent is worded for email, so there is no inbox copy.
+
+---
+
+### A25.10 Reviews as built — sources `25-schema-platform.md` (reviews), `../30-modules/33-consumer-pwa.md` "Reviews" · [V1] · migration `0090_reviews.sql` (written 2026-12-10, applied by the owner)
+
+The `reviews` block in 25 now shows the table as built. What differs from v1.0, and why:
+
+| Topic | v1.0 (25 / 33) | As built | Why |
+|---|---|---|---|
+| Who may review | Any signed-in consumer; `is_verified_customer` is a badge | Only a consumer holding at least one `earn` ledger row at that business that came from a receipt and has not been clawed back or reversed. Not suspended. Not on the business's team (`business_staff` invited or active, any role). Enforced in `private.review_block_reason`, called by `submit_review`. | Owner decision 2026-12-10: reviews serve discovery, so a review must come from a real purchase. `is_verified_customer` is therefore always `true` on write; the column stays so the rule can be relaxed without a schema change. |
+| A business reporting a review | `status = 'flagged'`, invisible to the public | The report is stored in `flagged_reason` / `flagged_by` / `flagged_at` and the status stays `published` until an admin decides | Wiring a merchant's report to an invisible status lets a shop take down any review by reporting it. `flagged` stays in the check constraint for a future automated hold; nothing writes it. |
+| Moderation columns | `flagged_reason` only | plus `flagged_by`, `flagged_at`, `removed_reason`, `removed_by`, `removed_at`, `edited_at` | Who reported and when; who hid it and why; and a timestamp that means "the author edited" (`updated_at` also moves on a reply or a report). |
+| Reply and report length | unbounded | 1 to 1000 characters each | A bound on public text and on a form field. |
+| Photos | max 3 | not built; `photos` stays `'[]'` | Out of scope for the first version. |
+| Public read | RLS "public read published" | No anon table access. `list_business_reviews` (SECURITY DEFINER, granted to anon) returns rating, comment, dates, the reply and the reviewer's first name only, for `active` businesses only | `profiles` is not publicly readable and a policy cannot expose one derived column. The published name is the first word of `display_name`, or "Giya member" when the display name is blank, contains `@`, or equals the local part of the account's `auth.users` email (which is what `private.handle_new_user` stores when a signup carries no name); a soft-deleted profile reads "Former member". The admin screen applies the same rule in `moderationAuthorName` and shows "Giya member" when the address cannot be read. |
+| Writes | RLS "consumer CRUD own" | No client DML at all. `submit_review`, `delete_my_review`, `reply_to_review`, `report_review` (authenticated, identity from `auth.uid()`), `admin_moderate_review` (service_role) | Eligibility, the 30-day edit window and the audit row cannot be expressed in a policy and must share the write's transaction. |
+| Delete then re-post | not specified | The same row is revived and the re-post **is an edit**: original `created_at` kept, `edited_at` set, status, reply and open report untouched, audited as `review.reposted`. The 30-day window runs from the original `created_at` for live and deleted rows alike | Otherwise deleting and re-posting sheds an admin's `removed`, clears a report, jumps to the top of the list and defeats doc 33's edit window. Consequence: a consumer who deletes a review older than 30 days cannot review that business again; `my_review_state` reports `WINDOW_CLOSED` and the page says so instead of offering a form. |
+| Suspended staff | not specified | `reply_to_review` and `report_review` refuse an account whose profile is suspended or deleted (`REVIEW_ACTOR_SUSPENDED`), even with an active `business_staff` row | `private.is_active_staff` does not look at the account's own standing. |
+| Lock order | not specified | Every review write takes the business row lock (`FOR NO KEY UPDATE`) before the review row | The order `purge_business` takes them in, so the two queue instead of deadlocking. |
+| Account deletion | not specified | The deletion flow soft-deletes the account's reviews and blanks their comments (`removeReviews` in `src/features/account/server/delete-account-deps.ts`) | Free text under a first name is personal data (doc 15, RA 10173). |
+
+Audit actions written (`entity_type = 'review'`): `review.created`, `review.updated`, `review.reposted`, `review.deleted` (actor_kind `user`, role `consumer`; the rating only, never the comment), `review.replied`, `review.reply_edited`, `review.reported` (actor_kind `user`, the staff role; the report reason in `reason`), `review.hidden`, `review.restored`, `review.report_dismissed` (actor_kind `admin`, reason required; `before` keeps the business's report).
+
+Role gating not in doc 01's matrix (it has no reviews row), derived in `src/features/reviews/roles.ts`: reply and report are owner and manager; hide, restore and dismiss are `admin` and `super_admin`, with `support` read-only.
+
 ---
 
 ## Non-DDL registrations (data, not schema)
+
+**Feature flag** (row in `feature_flags`, seeded by `0091`): `email_marketing`, off by default. The kill switch for email marketing sends. Read by the business portal (to show "not available yet"), by `send_email_campaign` (to refuse the send) and by the `notify.email` worker (to stop mail already queued).
 
 `../30-modules/36-receipt-ocr-pipeline.md` also registers **settings keys** (rows in `settings`, not DDL): `receipts.max_age_days` (business scope), `ocr.approve_threshold`, `ocr.review_threshold`, `ocr.max_attempts` (platform scope). Fraud threshold keys are registered in `../30-modules/37-fraud-detection.md`.

@@ -583,6 +583,8 @@ export type Database = {
           plan: string
           plan_limits: Json
           postal_code: string | null
+          rating_avg: number | null
+          rating_count: number
           search_tsv: unknown
           slug: string
           socials: Json
@@ -616,6 +618,8 @@ export type Database = {
           plan?: string
           plan_limits?: Json
           postal_code?: string | null
+          rating_avg?: number | null
+          rating_count?: number
           search_tsv?: unknown
           slug: string
           socials?: Json
@@ -649,6 +653,8 @@ export type Database = {
           plan?: string
           plan_limits?: Json
           postal_code?: string | null
+          rating_avg?: number | null
+          rating_count?: number
           search_tsv?: unknown
           slug?: string
           socials?: Json
@@ -828,6 +834,46 @@ export type Database = {
             columns: ["referred_by"]
             isOneToOne: false
             referencedRelation: "consumers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      email_campaigns: {
+        Row: {
+          body: string
+          business_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          recipient_count: number
+          request_id: string
+          subject: string
+        }
+        Insert: {
+          body: string
+          business_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          recipient_count: number
+          request_id: string
+          subject: string
+        }
+        Update: {
+          body?: string
+          business_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          recipient_count?: number
+          subject?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "email_campaigns_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
             referencedColumns: ["id"]
           },
         ]
@@ -1298,6 +1344,38 @@ export type Database = {
           },
         ]
       }
+      marketing_consent_events: {
+        Row: {
+          created_at: string
+          id: string
+          opted_in: boolean
+          source: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          opted_in: boolean
+          source: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          opted_in?: boolean
+          source?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "marketing_consent_events_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       menu_categories: {
         Row: {
           business_id: string
@@ -1355,6 +1433,7 @@ export type Database = {
           channel: string
           created_at: string
           data: Json
+          email_campaign_id: string | null
           error: string | null
           id: string
           kind: string
@@ -1370,6 +1449,7 @@ export type Database = {
           channel?: string
           created_at?: string
           data?: Json
+          email_campaign_id?: string | null
           error?: string | null
           id?: string
           kind: string
@@ -2581,6 +2661,92 @@ export type Database = {
           },
         ]
       }
+      reviews: {
+        Row: {
+          business_id: string
+          comment: string | null
+          consumer_id: string
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          edited_at: string | null
+          flagged_at: string | null
+          flagged_by: string | null
+          flagged_reason: string | null
+          id: string
+          is_verified_customer: boolean
+          photos: Json
+          rating: number
+          removed_at: string | null
+          removed_by: string | null
+          removed_reason: string | null
+          replied_at: string | null
+          replied_by: string | null
+          reply_text: string | null
+          status: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          business_id: string
+          comment?: string | null
+          consumer_id: string
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          edited_at?: string | null
+          flagged_at?: string | null
+          flagged_by?: string | null
+          flagged_reason?: string | null
+          id?: string
+          is_verified_customer?: boolean
+          photos?: Json
+          rating: number
+          removed_at?: string | null
+          removed_by?: string | null
+          removed_reason?: string | null
+          replied_at?: string | null
+          replied_by?: string | null
+          reply_text?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          business_id?: string
+          comment?: string | null
+          consumer_id?: string
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          edited_at?: string | null
+          flagged_at?: string | null
+          flagged_by?: string | null
+          flagged_reason?: string | null
+          id?: string
+          is_verified_customer?: boolean
+          photos?: Json
+          rating?: number
+          removed_at?: string | null
+          removed_by?: string | null
+          removed_reason?: string | null
+          replied_at?: string | null
+          replied_by?: string | null
+          reply_text?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reviews_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       rewards: {
         Row: {
           business_id: string
@@ -2796,6 +2962,133 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_moderate_review: {
+        Args: {
+          p_action: string
+          p_actor_id: string
+          p_reason: string
+          p_request_id?: string
+          p_review_id: string
+        }
+        Returns: Json
+      }
+      delete_my_review: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      list_business_reviews: {
+        Args: {
+          p_before?: string
+          p_before_id?: string
+          p_business_id: string
+          p_limit?: number
+        }
+        Returns: Json
+      }
+      list_reviews_for_business: {
+        Args: {
+          p_before?: string
+          p_before_id?: string
+          p_business_id: string
+          p_limit?: number
+        }
+        Returns: Json
+      }
+      my_review_state: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      reply_to_review: {
+        Args: { p_reply: string; p_review_id: string }
+        Returns: Json
+      }
+      report_review: {
+        Args: { p_reason: string; p_review_id: string }
+        Returns: Json
+      }
+      submit_review: {
+        Args: { p_business_id: string; p_comment?: string; p_rating: number }
+        Returns: Json
+      }
+      email_campaign_audience_count: {
+        Args: { p_business_id: string }
+        Returns: number
+      }
+      email_campaign_summaries: {
+        Args: { p_business_id: string }
+        Returns: {
+          created_at: string
+          failed: number
+          id: string
+          queued: number
+          recipient_count: number
+          sent: number
+          subject: string
+        }[]
+      }
+      send_email_campaign: {
+        Args: {
+          p_body: string
+          p_business_id: string
+          p_request_id: string
+          p_subject: string
+        }
+        Returns: Json
+      }
+      unsubscribe_marketing: {
+        Args: { p_user_id: string }
+        Returns: undefined
+      }
+      admin_adjust_points: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_consumer_id: string
+          p_delta: number
+          p_reason: string
+          p_request_id: string
+        }
+        Returns: Json
+      }
+      admin_search_consumers_by_email: {
+        Args: { p_limit?: number; p_query: string }
+        Returns: {
+          email: string
+          id: string
+        }[]
+      }
+      admin_approve_business: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_reason: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
+      admin_create_business: {
+        Args: {
+          p_actor_id: string
+          p_business_type_id: string
+          p_city_id?: string
+          p_name: string
+          p_owner_email: string
+          p_slug: string
+        }
+        Returns: {
+          business_id: string
+          business_name: string
+        }[]
+      }
+      admin_close_business: {
+        Args: {
+          p_actor_id: string
+          p_business_id: string
+          p_reason: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
       activate_business: {
         Args: {
           p_actor_id: string
@@ -2839,6 +3132,7 @@ export type Database = {
         Returns: number
       }
       cancel_claim: { Args: { p_claim_id: string }; Returns: undefined }
+      anonymize_auth_user: { Args: { p_user_id: string }; Returns: Json }
       claim_reward: { Args: { p_reward_id: string }; Returns: string }
       clawback_receipt_points: {
         Args: {

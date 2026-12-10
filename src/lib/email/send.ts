@@ -108,6 +108,19 @@ export interface SendEmailInput {
   readonly text: string;
   /** Overrides EMAIL_FROM and the default. Used by nothing in production. */
   readonly from?: string;
+  /**
+   * Extra message headers, passed to Resend's `headers` field. Marketing sends
+   * use it for `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058).
+   */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Resend's `Idempotency-Key`: a second request with the same key inside 24
+   * hours is answered with the first one's result instead of sending again.
+   * Marketing sends pass the notification row id, which closes the one gap the
+   * row's own `pending` gate cannot: a worker that sent and died before it
+   * recorded `sent`.
+   */
+  readonly idempotencyKey?: string;
   /** Injected in tests. Defaults to the global fetch. */
   readonly fetchImpl?: typeof fetch;
 }
@@ -191,6 +204,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        ...(input.idempotencyKey === undefined ? {} : { "Idempotency-Key": input.idempotencyKey }),
       },
       body: JSON.stringify({
         from: resolveFrom(input.from),
@@ -198,6 +212,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         subject: input.subject,
         html: input.html,
         text: input.text,
+        ...(input.headers === undefined ? {} : { headers: input.headers }),
       }),
       signal: controller.signal,
     });

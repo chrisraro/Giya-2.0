@@ -29,6 +29,7 @@ export default async function AdminConsumersPage({ searchParams }: AdminConsumer
       items={result?.items ?? []}
       query={result?.query ?? null}
       tooShort={result?.tooShort ?? false}
+      partialEmail={result?.partialEmail ?? false}
       canAct={canActOnLadder(admin.role)}
       unavailable={result === null}
     />

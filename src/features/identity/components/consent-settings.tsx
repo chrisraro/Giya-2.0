@@ -80,21 +80,46 @@ const LOCATION_CONSENTS: readonly ConsentRow[] = [
 // Marketing, alone, in its own section. Separate from the service toggles
 // structurally and not only visually, because that separation is the compliance
 // requirement, not a layout preference.
+//
+// THE WORDS NAME EXACTLY WHAT THIS TURNS ON, because consent has to be specific
+// (NPC Circular 2023-04): email, from shops the person is a customer of, and
+// nothing else. That is the one marketing channel that exists (email marketing
+// sends, migration 0091), and `public.send_email_campaign` reads this column as
+// its audience rule. If marketing ever reaches another channel, that channel
+// needs its own words here before it may use this consent.
+//
+// Every flip is recorded with a timestamp in `marketing_consent_events` by a
+// database trigger (0091), so the record does not depend on this screen. The
+// unsubscribe link in each email turns the same switch off.
 const MARKETING_CONSENT: ConsentRow = {
   column: "marketing_opt_in",
-  label: "Marketing messages",
+  label: "Marketing emails from shops you visit",
   description:
-    "Promotions and offers from Giya and the businesses you follow. Always optional. Using Giya does not require you to receive marketing messages, and turning this off never affects your points or rewards.",
+    "News and offers by email from shops where you are a customer, sent through Giya. The shop never sees your email address. This is off unless you turn it on, every email has an unsubscribe link, and turning it off never affects your points or rewards.",
 };
 
 export interface ConsentSettingsProps {
   readonly consents: ConsentState;
+  /**
+   * The marketing preference is on in the database but was turned on before
+   * Giya recorded when (no row in `marketing_consent_events`, 0091). Shops'
+   * emails go only to a RECORDED opt-in, so this person receives none. The
+   * switch is therefore shown OFF, which is what is true for them, with one
+   * line saying why; turning it on records the consent.
+   */
+  readonly marketingNeedsConfirmation?: boolean;
 }
 
-export function ConsentSettings({ consents: initial }: ConsentSettingsProps) {
+export function ConsentSettings({
+  consents: initial,
+  marketingNeedsConfirmation = false,
+}: ConsentSettingsProps) {
   const reduce = useReducedMotion();
 
-  const [consents, setConsents] = React.useState<ConsentState>(initial);
+  const [consents, setConsents] = React.useState<ConsentState>(() =>
+    marketingNeedsConfirmation ? { ...initial, marketing_opt_in: false } : initial,
+  );
+  const [needsConfirmation, setNeedsConfirmation] = React.useState(marketingNeedsConfirmation);
   const [saving, setSaving] = React.useState<ConsentColumn | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -122,6 +147,9 @@ export function ConsentSettings({ consents: initial }: ConsentSettingsProps) {
         // `||`, not `??`: a server message of "" is falsy but not nullish, so
         // `??` lets it through and the alert renders an empty box.
         setError(result.message || GENERIC_FAILURE);
+      } else if (column === "marketing_opt_in") {
+        // Saved, so it is recorded now, whichever way it went.
+        setNeedsConfirmation(false);
       }
     } catch (thrown) {
       setConsents((current) => ({ ...current, [column]: previous }));
@@ -178,6 +206,12 @@ export function ConsentSettings({ consents: initial }: ConsentSettingsProps) {
           Marketing
         </h2>
         {renderRow(MARKETING_CONSENT)}
+        {needsConfirmation ? (
+          <p className="text-body-s text-on-surface">
+            You turned this on before Giya kept a record of when, so it is off for now. Turn it on
+            again to confirm and start receiving these emails.
+          </p>
+        ) : null}
       </section>
 
       {/* One alert region for all four. `role="alert"` so it is announced when

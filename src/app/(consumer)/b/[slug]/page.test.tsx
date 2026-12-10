@@ -17,7 +17,29 @@ const mocks = vi.hoisted(() => ({
   getPublicMenu: vi.fn(),
   getPublicRewards: vi.fn(),
   getMyBalanceForBusiness: vi.fn(),
+  getPublicReviews: vi.fn(),
+  getMyReviewState: vi.fn(),
 }));
+
+// Reviews (migration 0090). The service is mocked whole: it is server-only and
+// has its own suite; what this file pins is how the PAGE behaves around it.
+vi.mock("@/features/reviews/server/service", () => ({
+  getPublicReviews: mocks.getPublicReviews,
+  getMyReviewState: mocks.getMyReviewState,
+  reviewsDepsFor: (supabase: unknown, userId: string | null) => ({ supabase, userId }),
+}));
+vi.mock("@/features/reviews/actions", () => ({
+  submitReviewAction: vi.fn(),
+  deleteReviewAction: vi.fn(),
+}));
+// Only the router is replaced (the review form calls `router.refresh()`);
+// `notFound` stays real, which the "missing shop" suite below depends on.
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
+const NO_REVIEWS = { available: false, ratingAverage: null, ratingCount: 0, items: [], nextCursor: null };
 
 vi.mock("@/lib/integrations/meta-sdk", () => ({
   getMetaAppIdForSdk: () => null,
@@ -75,6 +97,104 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.getBusinessBySlug.mockResolvedValue(business());
   mocks.getPublicMenu.mockResolvedValue([]);
+  mocks.getPublicReviews.mockResolvedValue(NO_REVIEWS);
+  mocks.getMyReviewState.mockResolvedValue(null);
+});
+
+describe("public business page reviews", () => {
+  const PAGE = {
+    available: true,
+    ratingAverage: 4.5,
+    ratingCount: 2,
+    items: [
+      {
+        id: "rev-1",
+        rating: 5,
+        comment: "Masarap ang kape",
+        reviewerName: "Ana",
+        createdAt: "2026-12-01T08:00:00+00:00",
+        edited: false,
+        replyText: null,
+        repliedAt: null,
+      },
+    ],
+    nextCursor: null,
+  };
+
+  beforeEach(() => {
+    mocks.getPublicRewards.mockResolvedValue([]);
+  });
+
+  it("shows the average, the count and the reviews to a signed-out visitor, with no write control", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: null } });
+    mocks.getPublicReviews.mockResolvedValue(PAGE);
+
+    render(await PublicBusinessPage({ params: params() }));
+
+    expect(screen.getByRole("link", { name: /4.5 · 2 reviews/ })).toHaveAttribute("href", "#reviews");
+    expect(screen.getByText("Masarap ang kape")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Write a review" })).not.toBeInTheDocument();
+    expect(mocks.getPublicReviews).toHaveBeenCalledWith(
+      { businessId: "biz-1" },
+      expect.objectContaining({ userId: null }),
+    );
+  });
+
+  it("offers an eligible signed-in consumer the write control", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+    mocks.getMyBalanceForBusiness.mockResolvedValue(10);
+    mocks.getPublicReviews.mockResolvedValue(PAGE);
+    mocks.getMyReviewState.mockResolvedValue({ blockReason: null, review: null });
+
+    render(await PublicBusinessPage({ params: params() }));
+
+    expect(screen.getByRole("button", { name: "Write a review" })).toBeInTheDocument();
+  });
+
+  it("tells an ineligible signed-in consumer why, in one sentence", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+    mocks.getMyBalanceForBusiness.mockResolvedValue(null);
+    mocks.getPublicReviews.mockResolvedValue(PAGE);
+    mocks.getMyReviewState.mockResolvedValue({ blockReason: "NO_RECEIPT", review: null });
+
+    render(await PublicBusinessPage({ params: params() }));
+
+    expect(
+      screen.getByText("You can review this shop after your first approved receipt here."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Write a review" })).not.toBeInTheDocument();
+  });
+
+  it("CRITICAL: before migration 0090 the page renders, says no reviews yet, and hides the write control", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+    mocks.getMyBalanceForBusiness.mockResolvedValue(10);
+    // What the service answers for 42P01 / PGRST205 / PGRST202 (its own suite).
+    mocks.getPublicReviews.mockResolvedValue(NO_REVIEWS);
+    mocks.getMyReviewState.mockResolvedValue(null);
+
+    render(await PublicBusinessPage({ params: params() }));
+
+    expect(screen.getByRole("heading", { name: "Kape Diaria" })).toBeInTheDocument();
+    expect(screen.getByText("No reviews yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Write a review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /reviews/ })).not.toBeInTheDocument();
+  });
+
+  it("CRITICAL: a failed reviews read never takes the shop page down", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+    mocks.getMyBalanceForBusiness.mockResolvedValue(10);
+    mocks.getPublicReviews.mockRejectedValue(new Error("list_business_reviews: read failed: timeout"));
+    mocks.getMyReviewState.mockRejectedValue(new Error("my_review_state: read failed: timeout"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(await PublicBusinessPage({ params: params() }));
+
+    expect(screen.getByRole("heading", { name: "Kape Diaria" })).toBeInTheDocument();
+    expect(screen.getByText("No reviews yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Write a review" })).not.toBeInTheDocument();
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
 });
 
 describe("public business page affordability", () => {

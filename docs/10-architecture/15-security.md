@@ -47,6 +47,8 @@ Set in `next.config.ts` / middleware for all responses:
 - Buckets private by default; public read only: `avatars`, `menus`, `products`, `promotions`, `rewards`, `announcements`.
 - `business-documents`, `receipts`, `invoice-templates`, `exports`, `temp`: private; access via signed URLs, TTL 5 min (documents/receipts) / 1h (exports); generation requires the same permission as the owning row and is audit-logged for `business-documents`.
 - Storage RLS policies mirror table policies (path prefix = `business_id`/`user_id`).
+- `business-documents` objects are removable by the owner/manager only while the business is `draft`. From `pending_verification` onward a submitted document is locked (0087); merchants add documents, they do not remove or replace them. Schema detail: `../20-data/21-schema-identity.md`.
+- Secrets stored in tenant-readable tables are fenced by column privilege, not only by RLS: `business_staff.invite_token` is not selectable by any client role (0087), because the roster policy admits every active member including cashiers.
 
 ## Rate limiting & abuse
 
@@ -86,6 +88,9 @@ Consequences that follow, and are already in force:
 - Privacy policy + granular consent at registration (marketing comms opt-in separate from ToS).
 - Data minimization: GPS on receipts is opt-in; no contact scraping.
 - Consumer rights: export-my-data (export queue) `[V1]`, delete-my-account (soft delete + 30-day purge of PII, ledger rows anonymized not deleted — financial integrity) `[V1]`.
+  - **As built, delete-my-account** (`src/features/account/server/delete-account.ts`, immediate rather than a 30-day job). In order: refuse a platform admin or active staff; write the `account.deletion_requested` audit row; **remove every object under `{user id}/` in the private `receipts` bucket**; blank the profile and consumer columns and stamp `profiles.deleted_at`; delete devices, favorites, notifications and the avatar object; replace the auth email with a placeholder and ban the user (Auth admin API); call `public.anonymize_auth_user` (0088); sign out. The `auth.users` row is never deleted, because the ledger hangs off it.
+  - **Receipt images are removed; receipt rows are not.** `24-schema-receipts-ai.md` keeps the row as evidence, and no doc sets a retention period for the image. The row keeps its `image_hash` and `sha256` (what `37-fraud-detection.md` compares) and an `image_path` that no longer resolves; both review queues render a receipt whose image cannot be signed. Image removal is a hard step placed before anything irreversible: if storage fails, the account is untouched, the person stays signed in and is told the deletion did not finish.
+  - **`public.anonymize_auth_user(p_user_id)`** (0088, `SECURITY DEFINER`, `service_role` only) deletes the user's `auth.identities`, `auth.sessions`, `auth.refresh_tokens`, `auth.mfa_factors`, `auth.one_time_tokens` and `auth.flow_state` rows and blanks `phone`, the pending email/phone changes, the one-time tokens, `encrypted_password` and `raw_user_meta_data` on `auth.users`. It raises `ACCOUNT_NOT_DELETED` unless `profiles.deleted_at` is set. If the function is missing (`PGRST202`), deletion still completes, the result records `identityScrub: "skipped"`, and 0088's backfill scrubs those accounts when it is applied.
 - Businesses see consumer data only for their own customers and only what the CRM needs (name, visits, points — never email/phone unless consumer opts in to direct marketing `[V1]`).
 - Breach response runbook: NPC notification within 72h of qualifying breach; Sentry alert → incident channel → runbook (`52-monitoring-observability.md`).
 

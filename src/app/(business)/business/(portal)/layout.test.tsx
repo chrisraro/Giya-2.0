@@ -221,6 +221,41 @@ describe("unapproved businesses keep full portal access (G1 section 3)", () => {
   });
 });
 
+// One membership per request. The rail's role used to come from a separate
+// "is the caller a cashier anywhere?" lookup, which for a person active in two
+// businesses could describe a different shop than the name beside it. It is
+// now a field of the same portal context the name comes from.
+describe("business portal layout - chrome comes from one membership", () => {
+  function shellProps(element: React.ReactElement): Record<string, unknown> {
+    return element.props as Record<string, unknown>;
+  }
+
+  it("CRITICAL: draws the rail from the portal context's role, not a second lookup", async () => {
+    signedIn();
+    mocks.resolvePortalContext.mockResolvedValue({ ...portalOf("active"), role: "owner" });
+    // The old lookup: this caller is ALSO a cashier somewhere. It must not be
+    // consulted, and it must not turn an owner's rail into a cashier's.
+    mocks.resolveStaffContext.mockResolvedValue({ role: "staff" } as never);
+
+    const props = shellProps(await renderLayout());
+
+    expect(props.role).toBe("owner");
+    expect(props.businessName).toBe("Biz One");
+    expect(mocks.resolveStaffContext).not.toHaveBeenCalled();
+  });
+
+  it("gives a cashier the cashier role and no review badge", async () => {
+    signedIn();
+    mocks.resolvePortalContext.mockResolvedValue({ ...portalOf("active"), role: "staff" });
+
+    const props = shellProps(await renderLayout());
+
+    expect(props.role).toBe("staff");
+    expect(props.pendingReviewCount).toBeNull();
+    expect(mocks.countPendingReview).not.toHaveBeenCalled();
+  });
+});
+
 describe("business portal layout - unaffected existing behaviour", () => {
   it("sends an unauthenticated caller to /login", async () => {
     signedOut();

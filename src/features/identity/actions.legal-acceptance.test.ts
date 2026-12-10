@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   headerGet: vi.fn(),
 }));
 
+// The row-writing half lives in ./server/legal-acceptance, a server-only module.
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
     auth: { getUser: mocks.getUser },
@@ -33,7 +35,8 @@ vi.mock("./server/avatar-image", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const { LEGAL_ACCEPTANCE_METADATA_KEY, LEGAL_PAGE_VERSIONS } = await import("./consents");
-const { recordLegalAcceptance } = await import("./actions");
+const actions = await import("./actions");
+const { recordLegalAcceptance } = actions;
 
 const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -130,5 +133,42 @@ describe("recordLegalAcceptance", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).not.toMatch(/row-level/);
     expect(consoleError).toHaveBeenCalled();
+  });
+});
+
+// The action the password sign-in pages and /onboarding call. The decision is
+// pinned in server/legal-acceptance.test.ts; what this owns is that the action
+// passes NO claim of its own, and how it answers when it cannot know.
+describe("resolveLegalAcceptance", () => {
+  const { resolveLegalAcceptance } = actions;
+  const selectEq = vi.fn();
+
+  beforeEach(() => {
+    mocks.from.mockReturnValue({ upsert: mocks.upsert, select: () => ({ eq: selectEq }) });
+    selectEq.mockResolvedValue({ data: [], error: null });
+  });
+
+  it("CRITICAL: asks, and writes nothing, for an account with no record and no stamp", async () => {
+    expect(await resolveLegalAcceptance()).toEqual({ needsAcceptance: true });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("records the stamp email sign-up left on the account and asks nobody", async () => {
+    signedIn({ [LEGAL_ACCEPTANCE_METADATA_KEY]: { ...LEGAL_PAGE_VERSIONS, accepted_at: "x" } });
+
+    expect(await resolveLegalAcceptance()).toEqual({ needsAcceptance: false });
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask when the read failed - unknown is not 'never agreed'", async () => {
+    selectEq.mockResolvedValue({ data: null, error: { message: "timeout" } });
+
+    expect(await resolveLegalAcceptance()).toEqual({ needsAcceptance: false });
+  });
+
+  it("does not ask a visitor with no session", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: null } });
+
+    expect(await resolveLegalAcceptance()).toEqual({ needsAcceptance: false });
   });
 });

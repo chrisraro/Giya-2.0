@@ -22,7 +22,8 @@ export interface FakeOp {
 
 export interface FakeResult {
   data: unknown;
-  error: { message: string } | null;
+  /** `code` is PostgREST's (`PGRST202`) or Postgres's (`42883`) when a test needs one. */
+  error: { message: string; code?: string } | null;
 }
 
 export type FakeResponder = (op: FakeOp) => FakeResult;

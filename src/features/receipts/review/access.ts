@@ -2,7 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 
-import { createClient } from "@/lib/supabase/server";
+import { resolveStaffContext } from "@/features/businesses/server/resolve-owner-business";
 
 // ===========================================================================
 // The tenancy anchor for every review surface.
@@ -28,9 +28,17 @@ import { createClient } from "@/lib/supabase/server";
 // matrix, mirrored by 0017's `receipts_staff_select` and by guard 2 of
 // `server/review.ts`). A `marketing` or `staff` member reaching this screen
 // must resolve to null here, not to a business whose queue they can read.
+//
+// It IS the same membership, though: the role gate is applied to the one row
+// `resolve-owner-business.ts` picks for the request, never used to find a
+// different one.
 // ===========================================================================
 
-/** Doc 32 section 13: receipt review is owner and manager only. */
+/**
+ * Doc 32 section 13: receipt review is owner and manager only. A module-level
+ * constant, passed by identity to `resolveStaffContext` (React `cache` keys on
+ * it).
+ */
 export const REVIEWER_ROLES = ["owner", "manager"] as const;
 
 export type ReviewerRole = (typeof REVIEWER_ROLES)[number];
@@ -59,59 +67,42 @@ export interface ReviewerContext {
  * tenant into another caller's render.
  */
 export const resolveReviewerContext = cache(async function resolveReviewerContext(): Promise<ReviewerContext | null> {
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Session-scoped client, so 0004's business_staff self-select policy already
-  // constrains this to the caller's own rows; `user_id` is pinned anyway,
-  // because "RLS also allows it" is not a reason to leave a predicate off the
-  // query that decides which tenant the next twelve reads belong to.
-  const { data: membership, error } = await supabase
-    .from("business_staff")
-    .select("business_id, role")
-    .eq("user_id", user.id)
-    .eq("status", "active")
-    .in("role", [...REVIEWER_ROLES])
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle<{ business_id: string; role: string }>();
-
-  if (error !== null) {
-    // Still fails closed (nothing is granted) but is NOT "no membership": a
-    // null here is read as "not a reviewer" by the portal and as a refusal by
-    // the actions, so an outage must surface as an error instead.
-    throw new Error(`resolveReviewerContext: membership read failed: ${error.message}`);
+  // The membership is NOT queried here any more. This function used to run its
+  // own `business_staff` read filtered to the reviewer roles, which for a
+  // person active in two businesses could pick a different one than the rest
+  // of the portal: a cashier at shop A who owns shop B saw shop B's review
+  // badge and queue under shop A's name. `resolveStaffContext` asks the role
+  // question of the one membership every portal surface shares (session-scoped
+  // read, `user_id` pinned, highest role then oldest), so a reviewer context can only
+  // ever be for the business the layout is showing.
+  //
+  // It also carries the refusal this function owes its callers. Doc 30 section
+  // 2.8: a suspended business resolves to null here, not only at the portal
+  // layout's redirect. The layout is a courtesy screen; THIS is the control
+  // approveReceiptAction/rejectReceiptAction actually depend on - both mint
+  // points (doc 35), and calling either directly, bypassing the portal
+  // entirely, must not succeed for a suspended tenant. Same fail shape as
+  // every other refusal here ("null is the only failure shape on purpose"): a
+  // caller cannot distinguish "suspended" from "no membership".
+  let context;
+  try {
+    context = await resolveStaffContext(REVIEWER_ROLES);
+  } catch (error) {
+    // A failed read still fails closed (nothing is granted) but is NOT "no
+    // membership": a null here is read as "not a reviewer" by the portal and
+    // as a refusal by the actions, so an outage must surface as an error.
+    throw new Error(
+      `resolveReviewerContext: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
   }
-  if (membership === null) return null;
-
-  const { data: business, error: businessError } = await supabase
-    .from("businesses")
-    .select("id, name, status")
-    .eq("id", membership.business_id)
-    .maybeSingle<{ id: string; name: string; status: string }>();
-
-  if (businessError !== null) {
-    throw new Error(`resolveReviewerContext: business read failed: ${businessError.message}`);
-  }
-  if (business === null) return null;
-
-  // Doc 30 section 2.8: a suspended business is refused here too, not only by
-  // the portal layout's redirect. The layout is a courtesy screen; THIS is
-  // the control approveReceiptAction/rejectReceiptAction actually depend on -
-  // both mint points (doc 35), and calling either directly, bypassing the
-  // portal entirely, must not succeed for a suspended tenant. Same fail shape
-  // as every other refusal here ("null is the only failure shape on
-  // purpose"): a caller cannot distinguish "suspended" from "no membership".
-  if (business.status === "suspended") return null;
+  if (context === null) return null;
 
   return {
-    userId: user.id,
-    businessId: business.id,
-    businessName: business.name,
-    role: membership.role as ReviewerRole,
+    userId: context.userId,
+    businessId: context.businessId,
+    businessName: context.businessName,
+    // Safe: `resolveStaffContext` only answers for a role in REVIEWER_ROLES.
+    role: context.role as ReviewerRole,
   };
 });

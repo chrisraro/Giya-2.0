@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   suspend: vi.fn(),
   unsuspend: vi.fn(),
+  adjust: vi.fn(),
   refresh: vi.fn(),
 }));
 
@@ -12,6 +13,7 @@ vi.mock("./actions", () => ({
   suspendAction: mocks.suspend,
   unsuspendAction: mocks.unsuspend,
 }));
+vi.mock("./points-adjust-actions", () => ({ adjustPointsAction: mocks.adjust }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
 
 import { AdminConsumersScreen } from "./consumers-screen";
@@ -25,6 +27,7 @@ const ANA: AdminConsumerItem = {
   joinedAt: "2026-07-02T00:00:00.000Z",
   isSuspended: false,
   suspendedReason: null,
+  pointsBusinesses: [{ businessId: "c-1", businessName: "Cafe Uno", pointsBalance: 350 }],
 };
 
 const BEN: AdminConsumerItem = {
@@ -35,6 +38,7 @@ const BEN: AdminConsumerItem = {
   joinedAt: "2026-07-01T00:00:00.000Z",
   isSuspended: true,
   suspendedReason: "ring of duplicate receipts",
+  pointsBusinesses: [],
 };
 
 const REASON = "matched a receipt submitted at another business";
@@ -94,6 +98,34 @@ describe("AdminConsumersScreen", () => {
     expect(screen.getByRole("button", { name: "Suspend account" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Lift suspension" })).toBeDisabled();
     expect(screen.getByRole("note")).toHaveTextContent(/read-only/i);
+    // The money form is not shown to a read-only role at all.
+    expect(screen.queryByRole("button", { name: "Adjust points" })).toBeNull();
+  });
+
+  it("gives an admin the points adjustment control, wired to its own action", async () => {
+    mocks.adjust.mockResolvedValue({ ok: true, message: "Added 150 points. The balance is now 500." });
+    render(<AdminConsumersScreen items={[ANA]} query={null} tooShort={false} canAct />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Adjust points" }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "150" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: REASON } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm adjustment" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Added 150 points.");
+    expect(mocks.adjust).toHaveBeenCalledWith(
+      expect.objectContaining({ consumerId: ANA.profileId, businessId: "c-1", delta: 150, reason: REASON }),
+    );
+    expect(mocks.suspend).not.toHaveBeenCalled();
+  });
+
+  it("only promises a partial email match when the search can do one", () => {
+    const { rerender } = render(
+      <AdminConsumersScreen items={[]} query="gmail" tooShort={false} canAct />,
+    );
+    expect(screen.getByText(/only matches when the whole address is typed/i)).toBeInTheDocument();
+
+    rerender(<AdminConsumersScreen items={[]} query="gmail" tooShort={false} partialEmail canAct />);
+    expect(screen.getByText(/email addresses match on any part/i)).toBeInTheDocument();
   });
 
   it("suspends through the existing ladder action, only after a reason is typed", async () => {

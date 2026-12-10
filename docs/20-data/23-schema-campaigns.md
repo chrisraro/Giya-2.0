@@ -215,6 +215,8 @@ create index pt_expiry_idx       on public.points_transactions (business_id, exp
   where type = 'earn' and expires_at is not null;        -- expiry sweep
 create unique index pt_receipt_earn_once on public.points_transactions (receipt_id)
   where type = 'earn';                                   -- one earn per receipt, DB-enforced
+create unique index pt_adjust_request_once on public.points_transactions ((rule_snapshot ->> 'request_id'))
+  where type = 'adjust' and rule_snapshot ? 'request_id'; -- one adjust per idempotency key (0086)
 ```
 
 ## Integrity rules (DB-level summary)
@@ -225,6 +227,7 @@ create unique index pt_receipt_earn_once on public.points_transactions (receipt_
 | Ledger immutable | revoked UPDATE/DELETE + raising trigger |
 | Balance never negative | `balance_after >= 0` check + service serializes per (consumer,business) via Redis lock + `select … for update` on `business_customers` |
 | One redemption per claim | `redemptions.claim_id` unique |
+| One admin adjustment per request id | partial unique index `pt_adjust_request_once` (0086); `admin_adjust_points` stores the key in `rule_snapshot.request_id` and returns the first result on a repeat |
 | Suspended consumers cannot claim | BEFORE INSERT trigger `reward_claims_refuse_suspended` raises `ACCOUNT_SUSPENDED` (0084); the RPC is callable directly, so the app check alone is not enough |
 | Reward stock never oversold | service decrements `remaining` with `where remaining > 0` conditional update inside the claim transaction |
 | One active base points rule per business | partial unique index |

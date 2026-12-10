@@ -61,11 +61,23 @@ export interface AccountExport {
   consumer: ExportRow | null;
   /** Terms / privacy acceptances (`user_consents`). */
   legal_acceptances: ExportRow[];
+  /**
+   * Every time the marketing email preference was turned on or off, with when
+   * and from where (`marketing_consent_events`, migration 0091). The CURRENT
+   * preference is `consumer.marketing_opt_in`; this is its history.
+   */
+  marketing_consent_history: ExportRow[];
   devices: ExportRow[];
   receipts: ExportRow[];
   points_ledger: ExportRow[];
   reward_claims: ExportRow[];
   favorites: ExportRow[];
+  /**
+   * The consumer's own reviews, including ones they deleted and ones Giya hid
+   * (`reviews`, migration 0090). The business's report and the admin's removal
+   * note are not the consumer's data and are not in the column grant.
+   */
+  reviews: ExportRow[];
   loyalty_cards: ExportRow[];
   notifications: ExportRow[];
   /** One row per business the consumer has a balance with. */
@@ -76,8 +88,11 @@ export interface AccountExport {
 
 interface ReadResult {
   data: unknown;
-  error: { message: string } | null;
+  error: { message: string; code?: string } | null;
 }
+
+/** PostgREST / Postgres: the table is not there. */
+const TABLE_MISSING_CODES = new Set(["PGRST205", "42P01"]);
 
 /**
  * A failed read THROWS. The alternative - an empty section - would tell
@@ -155,6 +170,27 @@ export async function buildAccountExport(
       .range(from, to),
   );
 
+  // `marketing_consent_events` arrives with migration 0091, which is applied
+  // after this code deploys. Until then the table does not exist, and "no such
+  // table" is the one read failure that honestly means "nothing is held": an
+  // export must not start failing for everybody because of a table that has
+  // never had a row. Every other error still throws, like every other section.
+  const marketingConsentHistory = await readAll(
+    "marketing_consent_events",
+    truncated,
+    async (from, to) => {
+      const result: ReadResult = await supabase
+        .from("marketing_consent_events")
+        .select("opted_in, source, created_at")
+        .eq("user_id", userId)
+        .order("created_at", oldestFirst)
+        .range(from, to);
+      return result.error !== null && TABLE_MISSING_CODES.has(result.error.code ?? "")
+        ? { data: [], error: null }
+        : result;
+    },
+  );
+
   const devices = await readAll("user_devices", truncated, (from, to) =>
     supabase
       .from("user_devices")
@@ -204,6 +240,24 @@ export async function buildAccountExport(
       .range(from, to),
   );
 
+  // `reviews` arrives with migration 0090, applied after this code deploys.
+  // Same rule as `marketing_consent_events` above: a table that does not exist
+  // holds nothing, and every other error still throws. `consumer_id` is pinned
+  // because an owner's session also matches the staff select policy (rule 2).
+  const reviews = await readAll("reviews", truncated, async (from, to) => {
+    const result: ReadResult = await supabase
+      .from("reviews")
+      .select(
+        "id, business_id, rating, comment, status, reply_text, replied_at, edited_at, created_at, deleted_at",
+      )
+      .eq("consumer_id", userId)
+      .order("created_at", oldestFirst)
+      .range(from, to);
+    return result.error !== null && TABLE_MISSING_CODES.has(result.error.code ?? "")
+      ? { data: [], error: null }
+      : result;
+  });
+
   const loyaltyCards = await readAll("loyalty_cards", truncated, (from, to) =>
     supabase
       .from("loyalty_cards")
@@ -239,11 +293,13 @@ export async function buildAccountExport(
     profile,
     consumer,
     legal_acceptances: legalAcceptances,
+    marketing_consent_history: marketingConsentHistory,
     devices,
     receipts,
     points_ledger: pointsLedger,
     reward_claims: rewardClaims,
     favorites,
+    reviews,
     loyalty_cards: loyaltyCards,
     notifications,
     business_memberships: businessMemberships,

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { ConsumerSuspendControl } from "./consumer-suspend-control";
+import { PointsAdjustControl } from "./points-adjust-control";
 import type { AdminConsumerItem } from "./types";
 
 // ===========================================================================
@@ -12,7 +13,8 @@ import type { AdminConsumerItem } from "./types";
 // A server component. The search is a plain GET form, so it works without
 // JavaScript, the query lives in the URL an admin can paste to a colleague,
 // and the filtering happens in the reader - never over a list already sent to
-// the browser. The only client island is the suspend control.
+// the browser. The client islands are the suspend control and, for
+// admins who may act, the points adjustment control (doc 35 section 8).
 // ===========================================================================
 
 function Fact({ label, value, muted = false }: { label: string; value: string; muted?: boolean }) {
@@ -70,6 +72,14 @@ function ConsumerCard({ item, canAct }: { item: AdminConsumerItem; canAct: boole
         isSuspended={item.isSuspended}
         canAct={canAct}
       />
+
+      {/* Not rendered at all for support, rather than rendered disabled: the
+          form shows per-business balances, and a read-only role has no use for
+          a money form it can never submit. The action and the RPC refuse
+          support independently of this. */}
+      {canAct && (
+        <PointsAdjustControl consumerId={item.profileId} businesses={item.pointsBusinesses} />
+      )}
     </li>
   );
 }
@@ -80,6 +90,11 @@ export interface AdminConsumersScreenProps {
   query: string | null;
   /** Something under two characters was typed, so no search ran. */
   tooShort: boolean;
+  /**
+   * The search that ran matched email addresses on any part (0086 is applied).
+   * False before that migration, when only a whole address can match.
+   */
+  partialEmail?: boolean;
   canAct: boolean;
   unavailable?: boolean;
 }
@@ -88,6 +103,7 @@ export function AdminConsumersScreen({
   items,
   query,
   tooShort,
+  partialEmail = false,
   canAct,
   unavailable = false,
 }: AdminConsumersScreenProps) {
@@ -96,8 +112,8 @@ export function AdminConsumersScreen({
       <div>
         <h1 className="text-headline-s font-bold text-on-surface">Consumer Management</h1>
         <p className="text-body-s text-on-surface-variant">
-          Look up an account by name or by its exact email address. The newest 50 are listed
-          until you search.
+          Look up an account by name or by email address. The newest 50 are listed until you
+          search.
         </p>
       </div>
 
@@ -131,8 +147,8 @@ export function AdminConsumersScreen({
           role="note"
           className="rounded-md3-sm border border-outline bg-surface-container p-3 text-body-s text-on-surface"
         >
-          Your account is read-only. You can see every account here and suspend or restore none
-          of them.
+          Your account is read-only. You can see every account here. You cannot suspend or
+          restore one, or adjust its points.
         </p>
       )}
 
@@ -151,7 +167,9 @@ export function AdminConsumersScreen({
           body={
             query === null
               ? "Accounts appear here as people sign up."
-              : "Names match on any part. An email only matches when the whole address is typed."
+              : partialEmail
+                ? "Names match on any part. Email addresses match on any part of at least 3 characters."
+                : "Names match on any part. An email only matches when the whole address is typed."
           }
           className="border border-outline-variant bg-surface-container-lowest"
         />

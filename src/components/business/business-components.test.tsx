@@ -36,6 +36,60 @@ describe("Sidebar", () => {
     }
   });
 
+  // /business/qr and /business/templates each redirect a role outside their
+  // own list back to the dashboard, so the rail offers them to exactly the
+  // roles those pages admit (QR_HUB_ROLES, RECEIPT_TEMPLATE_ROLES).
+  it("offers QR codes and Receipt templates to an owner and a manager", () => {
+    for (const role of ["owner", "manager"]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.getByRole("link", { name: "QR codes" })).toHaveAttribute("href", "/business/qr");
+      expect(screen.getByRole("link", { name: "Receipt templates" })).toHaveAttribute(
+        "href",
+        "/business/templates",
+      );
+      unmount();
+    }
+  });
+
+  it("offers marketing QR codes but not Receipt templates", () => {
+    render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role="marketing" />);
+    expect(screen.getByRole("link", { name: "QR codes" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Receipt templates" })).not.toBeInTheDocument();
+    // The rest of a marketing member's rail is untouched.
+    expect(screen.getByRole("link", { name: "Campaigns" })).toBeInTheDocument();
+  });
+
+  it("offers neither to a cashier, nor when the role is not known", () => {
+    for (const role of ["staff", null]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.queryByRole("link", { name: "QR codes" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Receipt templates" })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  // /business/reviews admits owner and manager (REVIEWS_PORTAL_ROLES): a reply
+  // is the shop speaking in public.
+  it("offers Reviews to an owner and a manager, and to nobody else", () => {
+    for (const role of ["owner", "manager"]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.getByRole("link", { name: "Reviews" })).toHaveAttribute("href", "/business/reviews");
+      unmount();
+    }
+    for (const role of ["marketing", "staff", null]) {
+      const { unmount } = render(<Sidebar mobileOpen={false} onMobileClose={() => {}} role={role} />);
+      expect(screen.queryByRole("link", { name: "Reviews" })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("lists the same role-gated entries in the mobile drawer", () => {
+    render(<Sidebar mobileOpen onMobileClose={() => {}} role="owner" />);
+    // Desktop rail and drawer both render in jsdom (the breakpoint is CSS).
+    expect(screen.getAllByRole("link", { name: "QR codes" })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "Receipt templates" })).toHaveLength(2);
+  });
+
   it("badges the Receipts entry with the pending review count", () => {
     render(<Sidebar mobileOpen={false} onMobileClose={() => {}} pendingReviewCount={4} />);
 

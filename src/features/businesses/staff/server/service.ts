@@ -71,7 +71,7 @@ const UNAVAILABLE: ActionResult<never> = {
   message: "This action is not available right now. Try again shortly.",
 };
 
-function mapRow(row: BusinessStaffRow): StaffRosterItem {
+function mapRow(row: RosterRow): StaffRosterItem {
   return {
     id: row.id,
     role: row.role as BusinessRole,
@@ -93,8 +93,26 @@ interface BusinessStaffRow {
   created_at: string;
 }
 
+/** SERVICE-ROLE reads only: it names `invite_token`. See SESSION_ROSTER_COLUMNS. */
 const ROSTER_COLUMNS =
   "id, business_id, user_id, role, status, invited_email, invite_token, invite_expires_at, created_at";
+
+/** What the roster screen shows. Deliberately no token: nothing in the UI
+ * displays or copies an invite link, the email is the only carrier. */
+type RosterRow = Pick<BusinessStaffRow, "id" | "role" | "status" | "invited_email" | "created_at">;
+
+/**
+ * The column list for any read of `business_staff` through the caller's OWN
+ * session. It must never name `invite_token` (or `*`).
+ *
+ * `business_staff_tenant_select` admits every active member, cashiers
+ * included, so the session could read each pending invite's token: the secret
+ * that stands in for a session on `/invite/[token]`. Migration 0087 revokes
+ * that column from `authenticated`, after which naming it is a 42501 and the
+ * roster would fail to load. This list is correct on both sides of that
+ * migration, and service.test.ts pins it.
+ */
+const SESSION_ROSTER_COLUMNS = "id, role, status, invited_email, created_at";
 
 /**
  * The roster read. Unlike every write below, this DOES go through the
@@ -106,7 +124,7 @@ export async function loadRoster(businessId: string): Promise<ActionResult<Staff
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("business_staff")
-    .select(ROSTER_COLUMNS)
+    .select(SESSION_ROSTER_COLUMNS)
     .eq("business_id", businessId)
     .order("created_at", { ascending: true });
 
@@ -115,7 +133,7 @@ export async function loadRoster(businessId: string): Promise<ActionResult<Staff
     return { ok: false, message: "Could not load the staff roster." };
   }
 
-  return { ok: true, data: (data ?? []).map((row) => mapRow(row as BusinessStaffRow)) };
+  return { ok: true, data: (data ?? []).map((row) => mapRow(row as RosterRow)) };
 }
 
 export interface StaffActor {

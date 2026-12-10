@@ -102,7 +102,6 @@ function signUp(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.sessionStorage.clear();
   mocks.signUp.mockResolvedValue(WITH_SESSION);
   mocks.signInWithOAuth.mockResolvedValue({ error: null });
   mocks.registerCurrentDevice.mockResolvedValue(undefined);
@@ -217,15 +216,29 @@ describe("the terms and privacy checkbox", () => {
   });
 
   it("CRITICAL: carries the tick across the OAuth round trip", async () => {
-    // signInWithOAuth leaves the page. The tick has to be findable when the
-    // browser comes back signed in; onboarding reads this key.
+    // signInWithOAuth leaves the page. The tick has to reach /auth/callback,
+    // the first place the new account has a session, so it rides in a cookie
+    // scoped to that path. jsdom will not read back a cookie for another path,
+    // so the write itself is what is asserted.
+    const cookieWrite = vi.spyOn(document, "cookie", "set");
     render(<SignupPage />);
     fireEvent.click(legalCheckbox());
     fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
 
     await waitFor(() => expect(mocks.signInWithOAuth).toHaveBeenCalledTimes(1));
-    const stored = JSON.parse(window.sessionStorage.getItem("giya.pending-legal-acceptance") ?? "null");
-    expect(stored).toMatchObject({ terms: 1, privacy: 1 });
+    const written = cookieWrite.mock.calls.map(([value]) => value).join(" | ");
+    expect(written).toContain("giya_legal_acceptance=terms.1-privacy.1");
+    expect(written).toContain("Path=/auth/callback");
+    cookieWrite.mockRestore();
+  });
+
+  it("carries nothing when the box was not ticked", () => {
+    const cookieWrite = vi.spyOn(document, "cookie", "set");
+    render(<SignupPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+    expect(cookieWrite).not.toHaveBeenCalled();
+    cookieWrite.mockRestore();
   });
 });
 

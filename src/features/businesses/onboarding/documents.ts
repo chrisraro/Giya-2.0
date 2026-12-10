@@ -80,6 +80,40 @@ export const BUSINESS_DOCUMENT_TYPE_LABELS: Record<BusinessDocumentType, string>
   other: "Other document",
 };
 
+/**
+ * `businesses.status` values in which a merchant may remove a verification
+ * document they already uploaded. Exactly the status
+ * `private.business_document_object_deletable` (0087) admits; the test reads
+ * the migration and compares.
+ *
+ * `draft` only: the owner is still preparing the application, or it was sent
+ * back. Everything after that is refused. During `pending_verification` an
+ * admin is reading these files. Once `active` (and in `suspended` / `closed`)
+ * they are the record the approval was made on, so they are added to, never
+ * taken away: uploading a newer permit stays possible in every status, and
+ * removal is a support request handled through the service role.
+ */
+export const BUSINESS_DOCUMENT_DELETABLE_STATUSES = ["draft"] as const;
+
+/**
+ * Why a document cannot be removed right now, as a sentence for the control
+ * that would have removed it, or null when removal is allowed.
+ *
+ * Any remove control and any server action that deletes a document must ask
+ * this first, so the merchant reads a reason instead of the storage policy's
+ * silent zero-rows result. Unknown statuses are refused: a status added later
+ * must be let in on purpose.
+ */
+export function businessDocumentDeleteBlock(businessStatus: string): string | null {
+  if ((BUSINESS_DOCUMENT_DELETABLE_STATUSES as readonly string[]).includes(businessStatus)) {
+    return null;
+  }
+  if (businessStatus === "pending_verification") {
+    return "Your documents are being reviewed, so they cannot be removed right now. You can still add more.";
+  }
+  return "These documents are part of your business's verification record, so they cannot be removed here. Upload a newer copy, or contact Giya support to have one taken down.";
+}
+
 /** Folder levels in an object name, i.e. `array_length(foldername(name), 1)`. */
 export const BUSINESS_DOCUMENT_FOLDER_DEPTH = 1;
 

@@ -10,10 +10,12 @@ vi.mock("server-only", () => ({}));
 
 import {
   BUSINESS_DOCUMENTS_BUCKET,
+  BUSINESS_DOCUMENT_DELETABLE_STATUSES,
   BUSINESS_DOCUMENT_FOLDER_DEPTH,
   BUSINESS_DOCUMENT_MAX_BYTES,
   BUSINESS_DOCUMENT_MIME_TYPES,
   BUSINESS_DOCUMENT_TYPES,
+  businessDocumentDeleteBlock,
   extensionForDocumentMimeType,
   isBusinessDocumentType,
   newBusinessDocumentPath,
@@ -167,6 +169,56 @@ describe("newBusinessDocumentPath", () => {
     expect(newBusinessDocumentPath(BUSINESS_ID, "image/jpeg").endsWith(".jpg")).toBe(true);
     expect(newBusinessDocumentPath(BUSINESS_ID, "image/png").endsWith(".png")).toBe(true);
     expect(extensionForDocumentMimeType("application/pdf")).toBe("pdf");
+  });
+});
+
+// --------------------------------------------------------------- delete rule
+
+const DELETE_GUARD_MIGRATION = readFileSync(
+  join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "0087_invite_token_and_document_delete_guards.sql",
+  ),
+  "utf8",
+);
+
+describe("businessDocumentDeleteBlock", () => {
+  it("allows removal while the business is still a draft", () => {
+    expect(businessDocumentDeleteBlock("draft")).toBeNull();
+  });
+
+  it("CRITICAL: refuses during review, and says why in a sentence", () => {
+    // The hole 0087 closes: an owner could remove the files behind an
+    // application an admin was in the middle of reading.
+    const block = businessDocumentDeleteBlock("pending_verification");
+
+    expect(block).not.toBeNull();
+    expect(block).toMatch(/review/i);
+  });
+
+  it("refuses once the business has been decided on", () => {
+    for (const status of ["active", "suspended", "closed"]) {
+      expect(businessDocumentDeleteBlock(status)).not.toBeNull();
+    }
+  });
+
+  it("fails closed on a status it does not know", () => {
+    expect(businessDocumentDeleteBlock("something_new")).not.toBeNull();
+  });
+
+  it("CRITICAL: agrees with the status 0087's storage fence admits", () => {
+    // Read out of the migration's executable SQL, not restated: the helper
+    // locks an object whose row belongs to a business that is NOT in this
+    // status. If the SQL list and this constant ever differ, a control would
+    // offer a removal the database then refuses (or the reverse).
+    const sql = DELETE_GUARD_MIGRATION.split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const admitted = [...sql.matchAll(/b\.status\s*<>\s*'(\w+)'/g)].map((match) => match[1]);
+
+    expect(admitted).toEqual([...BUSINESS_DOCUMENT_DELETABLE_STATUSES]);
   });
 });
 

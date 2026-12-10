@@ -1309,6 +1309,47 @@ describe("loadRoster", () => {
     expect(table.eq).toHaveBeenCalledWith("business_id", BUSINESS.id);
   });
 
+  it("CRITICAL: never asks the session client for invite_token", async () => {
+    // Migration 0087 revokes SELECT on business_staff.invite_token from
+    // `authenticated`. After it lands, naming that column (or `*`) through the
+    // session client is a 42501 and the roster page fails; before it lands,
+    // naming it hands a cashier every pending invite's secret. Neither is
+    // acceptable, so the column list is pinned here for both states.
+    const table = mocks.makeBuilder();
+    table.order = vi.fn(() => Promise.resolve({ data: [], error: null }));
+    mocks.sessionFrom.mockReturnValue(table);
+
+    await service.loadRoster(BUSINESS.id);
+
+    const columns = (table.select as { mock: { calls: unknown[][] } }).mock.calls[0]?.[0];
+    expect(typeof columns).toBe("string");
+    expect(columns).not.toContain("invite_token");
+    expect(columns).not.toContain("*");
+  });
+
+  it("maps a roster row that carries no token (what the database returns after 0087)", async () => {
+    const withoutToken: Record<string, unknown> = baseStaffRow();
+    delete withoutToken.invite_token;
+    const table = mocks.makeBuilder();
+    table.order = vi.fn(() => Promise.resolve({ data: [withoutToken], error: null }));
+    mocks.sessionFrom.mockReturnValue(table);
+
+    const result = await service.loadRoster(BUSINESS.id);
+
+    expect(result).toEqual({
+      ok: true,
+      data: [
+        {
+          id: "staff-row-1",
+          role: "staff",
+          status: "invited",
+          invitedEmail: "new@example.com",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+  });
+
   it("reports a read failure rather than an empty roster", async () => {
     const table = mocks.makeBuilder();
     table.order = vi.fn(() => Promise.resolve({ data: null, error: { message: "boom" } }));

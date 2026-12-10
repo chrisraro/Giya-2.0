@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CONSENT_COLUMNS, isConsentColumn } from "./consents";
 
@@ -132,5 +132,84 @@ describe("the schema defaults the settings screen must not undo", () => {
     // It gates location capture on receipt submission. Nobody shares their
     // location by not having read a settings screen.
     expect(schemaDefaultOf("gps_fraud_opt_in")).toBe("false");
+  });
+});
+
+// The claim a sign-up page carries to /auth/callback across a Google or
+// Facebook round trip. It is not a secret - the tests below are about it being
+// EXACT (the current documents or nothing) and short-lived.
+describe("the legal acceptance claim", async () => {
+  const {
+    LEGAL_ACCEPTANCE_COOKIE_MAX_AGE_SECONDS,
+    LEGAL_PAGE_VERSIONS,
+    carryLegalAcceptanceAcrossSignIn,
+    currentLegalAcceptanceClaim,
+    dropCarriedLegalAcceptance,
+    isCurrentLegalAcceptanceClaim,
+    isCurrentLegalAcceptanceStamp,
+    legalAcceptanceUrl,
+  } = await import("./consents");
+
+  it("names both documents at their current versions", () => {
+    expect(currentLegalAcceptanceClaim()).toBe(
+      `terms.${LEGAL_PAGE_VERSIONS.terms}-privacy.${LEGAL_PAGE_VERSIONS.privacy}`,
+    );
+  });
+
+  it("CRITICAL: accepts only an exact claim for the current versions", () => {
+    expect(isCurrentLegalAcceptanceClaim(currentLegalAcceptanceClaim())).toBe(true);
+
+    for (const forged of [undefined, null, "", "1", "true", "terms.1", "terms.0-privacy.0", "terms.1-privacy.1 "]) {
+      // "terms.1-privacy.1 " differs only when the versions are 1; either way a
+      // trailing space is not the claim.
+      expect(isCurrentLegalAcceptanceClaim(forged)).toBe(false);
+    }
+  });
+
+  it("honours a sign-up stamp only for the current versions", () => {
+    expect(isCurrentLegalAcceptanceStamp({ ...LEGAL_PAGE_VERSIONS, accepted_at: "x" })).toBe(true);
+    expect(isCurrentLegalAcceptanceStamp({ terms: LEGAL_PAGE_VERSIONS.terms })).toBe(false);
+    expect(isCurrentLegalAcceptanceStamp(true)).toBe(false);
+    expect(isCurrentLegalAcceptanceStamp(null)).toBe(false);
+  });
+
+  it("CRITICAL: the cookie reaches only the callback and dies within minutes", () => {
+    const cookieWrite = vi.spyOn(document, "cookie", "set");
+
+    carryLegalAcceptanceAcrossSignIn();
+
+    const written = cookieWrite.mock.calls[0]?.[0] ?? "";
+    expect(written).toContain(`giya_legal_acceptance=${currentLegalAcceptanceClaim()}`);
+    expect(written).toContain("Path=/auth/callback");
+    expect(written).toContain(`Max-Age=${LEGAL_ACCEPTANCE_COOKIE_MAX_AGE_SECONDS}`);
+    expect(written).toContain("SameSite=Lax");
+    expect(LEGAL_ACCEPTANCE_COOKIE_MAX_AGE_SECONDS).toBeLessThanOrEqual(900);
+    cookieWrite.mockRestore();
+  });
+
+  it("dropping it expires the same cookie on the same path", () => {
+    const cookieWrite = vi.spyOn(document, "cookie", "set");
+
+    dropCarriedLegalAcceptance();
+
+    expect(cookieWrite).toHaveBeenCalledWith(
+      expect.stringMatching(/^giya_legal_acceptance=; Path=\/auth\/callback; Max-Age=0/),
+    );
+    cookieWrite.mockRestore();
+  });
+
+  it("a browser that refuses cookies does not break the sign-in", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cookieWrite = vi.spyOn(document, "cookie", "set").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+
+    expect(() => carryLegalAcceptanceAcrossSignIn()).not.toThrow();
+    cookieWrite.mockRestore();
+    consoleError.mockRestore();
+  });
+
+  it("keeps the destination when sending somebody to be asked", () => {
+    expect(legalAcceptanceUrl("/scan?business=abc")).toBe("/accept-terms?next=%2Fscan%3Fbusiness%3Dabc");
   });
 });

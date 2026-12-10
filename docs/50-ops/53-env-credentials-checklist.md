@@ -21,7 +21,7 @@ this file, only names.
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase | SET (2026-07-26, verified HTTP 200 against the live project) | Without it the receipt pipeline and the review queue cannot run. `receipts`, `ocr_results`, `fraud_signals` and `audit_logs` are service-role-write-only by design, so a consumer cannot hand themselves an approved receipt with an invented total. Submission errors and no receipt is created; the review queue renders its unavailable state. Found in the dashboard under Project Settings, API. **Check the ref before using it:** the key is a JWT whose payload must read `"ref":"zlfxfzlnklqhajacngxf"`, the live project. Decode the middle segment and look, because the retired project `dcnpuvtbftpbcjcvfnlt` still exists and its keys still work against it, so a wrong key fails in a confusing way rather than an obvious one. See `supabase/README.md` "Project history". |
 | `UPSTASH_REDIS_REST_URL` | Upstash Redis | SET | Redemption tokens fail closed, rate limiting fails open, idempotency 503s |
 | `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis | SET | Same. **Rotate before production**: this value was pasted into a chat transcript |
-| `REDEMPTION_TOKEN_SECRET` | self-generated | SET | Redemption QR codes cannot be signed or verified |
+| `REDEMPTION_TOKEN_SECRET` | self-generated | SET | Redemption QR codes cannot be signed or verified. Also the root of the unsubscribe-link signing key (`src/features/email-campaigns/unsubscribe.ts`, derived, never the secret itself): rotating it breaks the unsubscribe links in marketing emails already sent |
 | `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` | hCaptcha | SET | Signup and signin lose bot protection. The matching secret lives in the Supabase dashboard, not here |
 
 ## End of build

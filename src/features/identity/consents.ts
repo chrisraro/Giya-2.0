@@ -105,13 +105,79 @@ export function newLegalAcceptance(now: Date = new Date()): LegalAcceptance {
  */
 export const LEGAL_ACCEPTANCE_METADATA_KEY = "legal_acceptance";
 
+/** True when sign-up stamped the CURRENT versions on the auth user. */
+export function isCurrentLegalAcceptanceStamp(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const stamp = value as Record<string, unknown>;
+  return LEGAL_PAGE_SLUGS.every((slug) => stamp[slug] === LEGAL_PAGE_VERSIONS[slug]);
+}
+
+// =============================================================================
+// Carrying a tick across an OAuth round trip
+// =============================================================================
+//
+// An OAuth sign-up has no metadata to stamp: the account is created by Google
+// or Facebook's redirect, not by a call this app makes. So the tick travels as
+// a first-party cookie that /auth/callback reads on the way back and turns into
+// the `user_consents` rows.
+//
+// WHY A COOKIE AND NOT sessionStorage (which is what this used to be). Only a
+// page can read sessionStorage, so the record depended on the new account
+// reaching /onboarding with the same tab still open, and the business sign-up
+// had no such page at all. The callback is the first authenticated moment on
+// every route, and a route handler can read a cookie.
+//
+// IT IS A CLAIM, NOT A SECRET, AND NOT A CREDENTIAL. It says only "the box was
+// ticked in this browser", and the callback attaches it to whichever account
+// that same browser then proves it controls by completing the code exchange.
+// Nobody can use it to assert consent for an account they cannot sign in to.
+// What keeps one person's tick from becoming the next person's on a shared
+// device: it lives ten minutes, it is scoped to the callback path so nothing
+// else ever receives it, the callback clears it after one use, and the two
+// login pages clear it before THEIR social buttons leave the page.
+
+export const LEGAL_ACCEPTANCE_COOKIE = "giya_legal_acceptance";
+export const LEGAL_ACCEPTANCE_COOKIE_PATH = "/auth/callback";
+/** Long enough for a provider's consent screen, short enough to die with the attempt. */
+export const LEGAL_ACCEPTANCE_COOKIE_MAX_AGE_SECONDS = 600;
+
+/** `terms.1-privacy.1`: which versions the ticked box was shown against. */
+export function currentLegalAcceptanceClaim(): string {
+  return LEGAL_PAGE_SLUGS.map((slug) => `${slug}.${LEGAL_PAGE_VERSIONS[slug]}`).join("-");
+}
+
 /**
- * sessionStorage key for the same thing on the OAuth path, which has no
- * metadata to stamp: the tick has to survive a round trip to Google and back.
- *
- * sessionStorage and not localStorage on purpose. It survives a same-tab
- * redirect, which is all an OAuth round trip is, and dies with the tab - so a
- * tick left behind by somebody who abandoned sign-up on a shared device cannot
- * be picked up later as the next person's consent.
+ * Exact match only. A claim against an older version of the documents is not
+ * agreement to the current ones, and anything else is not a claim at all.
  */
-export const PENDING_LEGAL_ACCEPTANCE_STORAGE_KEY = "giya.pending-legal-acceptance";
+export function isCurrentLegalAcceptanceClaim(value: string | null | undefined): boolean {
+  return value === currentLegalAcceptanceClaim();
+}
+
+function writeLegalAcceptanceCookie(value: string, maxAgeSeconds: number): void {
+  // Guarded: a browser with cookies blocked can throw here, and that must not
+  // stop the sign-in itself. The cost is being asked once on arrival instead.
+  try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${LEGAL_ACCEPTANCE_COOKIE}=${value}; Path=${LEGAL_ACCEPTANCE_COOKIE_PATH}; Max-Age=${maxAgeSeconds}; SameSite=Lax${secure}`;
+  } catch (thrown) {
+    console.error("[identity] could not write the legal acceptance cookie", thrown);
+  }
+}
+
+/** Browser only. Call after the box is ticked, right before leaving for the provider. */
+export function carryLegalAcceptanceAcrossSignIn(): void {
+  writeLegalAcceptanceCookie(currentLegalAcceptanceClaim(), LEGAL_ACCEPTANCE_COOKIE_MAX_AGE_SECONDS);
+}
+
+/** Browser only. Call before a sign-in that did NOT show the checkbox. */
+export function dropCarriedLegalAcceptance(): void {
+  writeLegalAcceptanceCookie("", 0);
+}
+
+/** Where an account with no acceptance on record is asked for it, once. */
+export const LEGAL_ACCEPTANCE_PATH = "/accept-terms";
+
+export function legalAcceptanceUrl(next: string): string {
+  return `${LEGAL_ACCEPTANCE_PATH}?next=${encodeURIComponent(next)}`;
+}

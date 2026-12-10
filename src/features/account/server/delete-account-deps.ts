@@ -9,6 +9,32 @@ import type { Database } from "@/lib/supabase/types";
 
 import type { DeleteAccountDeps, StepResult } from "./delete-account";
 
+/**
+ * Bucket from supabase/migrations/0019_receipts_storage.sql. Restated rather
+ * than imported from receipts/server/submit.ts, as both review queues do: that
+ * module is the whole submit pipeline, and this file needs one string from it.
+ */
+const RECEIPTS_BUCKET = "receipts";
+
+/** The Storage API's own ceiling for one `list` call. */
+const RECEIPT_IMAGE_PAGE_SIZE = 1000;
+
+/**
+ * 20 upload tickets a minute is how fast a prefix can grow (doc 36), so 50,000
+ * objects is far past any real account. The bound exists so a storage API that
+ * keeps answering "still there" cannot hold a server action forever.
+ */
+const RECEIPT_IMAGE_MAX_PASSES = 50;
+
+/**
+ * PostgREST's "no such function in the schema cache", and Postgres's own
+ * undefined_function. Either means 0088 has not been applied to this database.
+ */
+const MISSING_FUNCTION_CODES = new Set(["PGRST202", "42883"]);
+
+/** The same, for a table: migration 0090 (reviews) has not been applied. */
+const MISSING_TABLE_CODES = new Set(["PGRST205", "42P01"]);
+
 // The real side effects behind ./delete-account.ts. That file holds the order
 // and the rules and is what the tests exercise; this one is deliberately a list
 // of single statements with nothing to decide.
@@ -168,6 +194,20 @@ export function buildDeleteAccountDeps(args: {
       return toStep(error);
     },
 
+    async removeReviews(userId) {
+      // Soft delete plus a blanked comment, on every row the user ever wrote
+      // (a review they had already deleted keeps its text until now). The
+      // rating trigger (0090) recomputes each shop's average as part of this
+      // statement, so a deleted account stops counting at once.
+      const { error } = await service
+        .from("reviews")
+        .update({ comment: null, deleted_at: new Date().toISOString(), updated_by: userId })
+        .eq("consumer_id", userId);
+      // The code deploys before 0090 is applied. No table means no reviews.
+      if (error !== null && MISSING_TABLE_CODES.has(error.code)) return { ok: true };
+      return toStep(error);
+    },
+
     async deleteNotifications(userId) {
       const { error } = await service.from("notifications").delete().eq("user_id", userId);
       return toStep(error);
@@ -180,6 +220,35 @@ export function buildDeleteAccountDeps(args: {
       if (path === null) return { ok: true };
       const { error } = await service.storage.from(AVATARS_BUCKET).remove([path]);
       return toStep(error);
+    },
+
+    async removeReceiptImages(userId) {
+      // BY PREFIX, not by reading `receipts.image_path`. Every receipt image is
+      // `{user id}/{uuid}.jpg` (the upload route chooses the path; 0019's
+      // policy and submit.ts both enforce the one-level shape), and the prefix
+      // also catches what no row points at: an image uploaded and never
+      // submitted.
+      //
+      // Always lists from the start. Each pass removes what it listed, so the
+      // next page of results IS the first page again; an offset would skip
+      // objects. The loop ends when a listing comes back empty.
+      const bucket = service.storage.from(RECEIPTS_BUCKET);
+
+      for (let pass = 0; pass < RECEIPT_IMAGE_MAX_PASSES; pass += 1) {
+        const listed = await bucket.list(userId, { limit: RECEIPT_IMAGE_PAGE_SIZE });
+        if (listed.error !== null) return { ok: false, detail: listed.error.message };
+        if (listed.data.length === 0) return { ok: true };
+
+        const paths = listed.data.map((object) => `${userId}/${object.name}`);
+        const removed = await bucket.remove(paths);
+        if (removed.error !== null) return { ok: false, detail: removed.error.message };
+        // No error and nothing removed would list the same objects forever.
+        if (removed.data.length === 0) {
+          return { ok: false, detail: "storage removed none of the listed receipt images" };
+        }
+      }
+
+      return { ok: false, detail: "receipt images still present after the last pass" };
     },
 
     async disableAuthUser(userId) {
@@ -203,6 +272,21 @@ export function buildDeleteAccountDeps(args: {
         user_metadata: clearedMetadata,
       });
       return toStep(error);
+    },
+
+    async anonymizeAuthUser(userId) {
+      // What `disableAuthUser` cannot reach through the admin API: the
+      // auth.identities rows (a Google or Facebook account's provider id,
+      // email and profile data), every session and refresh token, and the
+      // phone, password hash and one-time tokens on auth.users. One SECURITY
+      // DEFINER function, service_role only, which refuses any account whose
+      // profile is not already soft-deleted (0088).
+      const { error } = await service.rpc("anonymize_auth_user", { p_user_id: userId });
+      if (error === null) return { status: "done" };
+      // The code deploys before the migration is applied. Not there yet is not
+      // a failure of this deletion, and is reported as its own thing.
+      if (MISSING_FUNCTION_CODES.has(error.code)) return { status: "unavailable" };
+      return { status: "failed", detail: error.message };
     },
 
     async signOut() {

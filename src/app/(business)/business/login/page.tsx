@@ -11,7 +11,8 @@ import { PasswordField } from "@/components/auth/password-field";
 import { TextField } from "@/components/ui/text-field";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { registerCurrentDevice } from "@/features/identity/actions";
+import { registerCurrentDevice, resolveLegalAcceptance } from "@/features/identity/actions";
+import { dropCarriedLegalAcceptance, legalAcceptanceUrl } from "@/features/identity/consents";
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
@@ -115,7 +116,18 @@ export default function BusinessLoginPage() {
       // sends them to /suspended. Deciding it twice, in a client component, from
       // a claim-free read this page then acted on incorrectly, was strictly
       // worse than deciding it once on the server.
-      router.push("/business/dashboard");
+      //
+      // The one detour: an account with no terms acceptance on record is asked
+      // for it first (see /accept-terms), then carries on to the portal. A
+      // failed check asks nobody and records nothing.
+      let destination = "/business/dashboard";
+      try {
+        const { needsAcceptance } = await resolveLegalAcceptance();
+        if (needsAcceptance) destination = legalAcceptanceUrl(destination);
+      } catch (consentErr) {
+        console.error("[identity] legal acceptance check threw during business login", consentErr);
+      }
+      router.push(destination);
     } catch (err: unknown) {
       setFormError((err instanceof Error && err.message) || "Failed to sign in to merchant portal.");
     } finally {
@@ -125,6 +137,9 @@ export default function BusinessLoginPage() {
 
   async function handleSocial(provider: "google" | "facebook") {
     setSocialError("");
+    // No checkbox on this page, so no claim that one was ticked may ride along
+    // (consents.ts). A first-time account created from here is asked on arrival.
+    dropCarriedLegalAcceptance();
     const supabase = createClient();
     const baseUrl = getBaseUrl();
 

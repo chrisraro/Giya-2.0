@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
 // are covered in features/businesses/settings/settings.test.ts. Here it is a
 // seam, so what gets asserted is which business id and which seven rows
 // registration hands it.
+// actions.ts now reaches ./server/legal-acceptance, a server-only module.
+vi.mock("server-only", () => ({}));
 vi.mock("@/features/businesses/settings/server/repo", () => ({
   updateBusinessOpeningHours: mocks.updateBusinessOpeningHours,
 }));
@@ -922,6 +924,30 @@ describe("saveConsent", () => {
 
     expect(result).toEqual({ ok: true });
     expect(mocks.consumersUpdate).toHaveBeenCalledWith({ gps_fraud_opt_in: true });
+  });
+
+  it("CRITICAL: turning marketing ON writes off first, so the opt-in is always a recorded change", async () => {
+    // The consent record (marketing_consent_events, 0091) is written by a
+    // trigger when the column CHANGES. An opt-in that predates the record is
+    // already `true`, so writing `true` again would record nothing and the
+    // person would stay out of every audience. Off then on is a real change.
+    mockAuthed();
+
+    await saveConsent("marketing_opt_in", true);
+
+    expect(mocks.consumersUpdate.mock.calls.map(([patch]) => patch)).toEqual([
+      { marketing_opt_in: false },
+      { marketing_opt_in: true },
+    ]);
+  });
+
+  it("turning marketing OFF, or any other consent on, is one write", async () => {
+    mockAuthed();
+
+    await saveConsent("marketing_opt_in", false);
+    await saveConsent("gps_fraud_opt_in", true);
+
+    expect(mocks.consumersUpdate).toHaveBeenCalledTimes(2);
   });
 
   it("writes the value it was given, in both directions", async () => {

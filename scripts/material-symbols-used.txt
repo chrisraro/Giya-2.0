@@ -3,6 +3,7 @@
 account_balance_wallet
 add
 add_circle
+adjust
 admin_panel_settings
 ads_click
 alarm
@@ -88,6 +89,7 @@ label
 light
 light_mode
 link_off
+list
 local_offer
 lock
 logout
@@ -123,6 +125,7 @@ print
 privacy
 privacy_tip
 public
+qr_code_2
 qr_code_scanner
 queue
 radio
@@ -132,9 +135,14 @@ receipt_long
 redeem
 refresh
 remove
+reply
+report
 restaurant_menu
+restore
 resume
+reviews
 route
+router
 rule
 scan
 schedule

@@ -50,6 +50,12 @@ export const NOTIFICATION_KINDS = [
   // `raise.ts` - see that migration's header for why (pg_cron cannot reach
   // TypeScript).
   "points_expiring",
+  // Doc 30 section 5.3's marketing kind, raised for the first time by email
+  // marketing sends (0091): one row per recipient of a business's email
+  // campaign, written by `public.send_email_campaign` (not through `raise.ts`,
+  // because the audience, the weekly limit and the rows are one transaction in
+  // the database). The first kind that is NOT transactional.
+  "campaign_push",
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -85,11 +91,10 @@ export interface NotificationKindEntry {
   icon: string;
   tone: NotificationTone;
   /**
-   * Doc 30 section 5.4's classification. Every kind here is transactional: it
-   * is the outcome of something the recipient did, so doc 30 section 5.5's
-   * marketing opt-in does not gate it. Recorded rather than assumed because
-   * the first marketing kind (`campaign_push`) lands in the campaign send
-   * slice and will be the first `false`.
+   * Doc 30 section 5.4's classification. Every kind but one is transactional:
+   * it is the outcome of something the recipient did, so doc 30 section 5.5's
+   * marketing opt-in does not gate it. The one `false` is `campaign_push`
+   * (0091, email marketing sends), which is sent only with that opt-in.
    */
   transactional: boolean;
   /**
@@ -201,6 +206,21 @@ export const NOTIFICATION_KIND_REGISTRY: Record<NotificationKind, NotificationKi
     tone: "muted",
     transactional: true,
     channels: ["in_app", "email"],
+  },
+  // The one MARKETING kind (doc 30 section 5.4), so the one `transactional:
+  // false`: it is sent only to consumers whose `marketing_opt_in` is on, and
+  // the worker checks that again at send time (src/workers/notify/marketing.ts).
+  //
+  // EMAIL ONLY, and the one kind with no inbox row. The consent it rides on is
+  // worded "Marketing emails from shops you visit" (the preferences screen),
+  // so an in-app copy would be a channel nobody agreed to; and the row's `body`
+  // is only an excerpt of the email, which would make a poor inbox message
+  // anyway. If marketing ever reaches the inbox it needs its own consent first.
+  campaign_push: {
+    icon: "campaign",
+    tone: "neutral",
+    transactional: false,
+    channels: ["email"],
   },
 };
 

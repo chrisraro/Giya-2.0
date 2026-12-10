@@ -1,5 +1,6 @@
 import { cache } from "react";
 
+import { getRequestUser } from "@/lib/supabase/request-user";
 import { createClient } from "@/lib/supabase/server";
 
 // Shared by every feature slice (menu, campaigns, rewards catalog, customers,
@@ -9,11 +10,12 @@ import { createClient } from "@/lib/supabase/server";
 // of duplicating it; menu/server/repo.ts now re-exports this module's
 // `resolveOwnerBusiness` so its own callers/tests are unaffected.
 //
-// TWO EXPORTS, ONE QUERY. Both functions below go through `readMembership`,
-// which reads the caller's tenancy from `business_staff` under the caller's OWN
-// session (RLS-scoped by 0004's self-select policy, with `user_id` pinned
-// anyway), never from a URL segment, a query parameter, a form field, or a JWT
-// claim. They differ in one predicate and in what they return:
+// SEVERAL EXPORTS, ONE QUERY. Every function below goes through
+// `readMembership`, which reads the caller's tenancy from `business_staff`
+// under the caller's OWN session (RLS-scoped by 0004's self-select policy, with
+// `user_id` pinned anyway), never from a URL segment, a query parameter, a form
+// field, or a JWT claim. It picks ONE membership per request and the exports
+// differ only in what they ask of it and what they return:
 //
 //   * `resolveOwnerBusiness` - role-agnostic, the original. Menu, campaigns and
 //     `portal-context.ts` use it; their screens are gated elsewhere.
@@ -58,55 +60,120 @@ interface Membership {
 }
 
 /**
- * The one membership query. `allowedRoles` of null means "any active
- * membership" and adds no role predicate at all, which keeps the role-agnostic
- * path exactly the query it has always been.
+ * How many of the caller's active memberships are read before picking. A
+ * person holds a handful at most (doc 30 section 3.2 plans for 20 in the
+ * claim map); the cap only keeps the read bounded. Rows come oldest first, so
+ * past the cap it is the newest memberships that go unconsidered.
+ */
+const MEMBERSHIP_READ_LIMIT = 20;
+
+/**
+ * Lower wins. The order of doc 01's matrix columns: each role's grants are a
+ * superset of the next one's portal reach, down to the cashier's single screen.
+ */
+const ROLE_RANK: Record<BusinessRole, number> = {
+  owner: 0,
+  manager: 1,
+  marketing: 2,
+  staff: 3,
+};
+
+/** A role outside `BUSINESS_ROLES` ranks below every known one, never above. */
+function rankOf(role: string): number {
+  return (ROLE_RANK as Record<string, number | undefined>)[role] ?? BUSINESS_ROLES.length;
+}
+
+/**
+ * The membership a request runs as: highest role, and among equals the first
+ * in the order given. Callers pass rows oldest first, so "first" is "oldest".
+ * Strictly-less comparison on purpose: it is what keeps the earlier row on a
+ * tie.
+ */
+function pickMembership<T extends { role: string }>(rows: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const row of rows) {
+    if (best === null || rankOf(row.role) < rankOf(best.role)) best = row;
+  }
+  return best;
+}
+
+/**
+ * The one membership query, and it takes NO role argument on purpose.
  *
- * Returns null ONLY for no session or no matching membership. A read that
+ * WHICH MEMBERSHIP WINS. A person can be active in more than one business (a
+ * cashier at shop A who is later invited to own shop B), and the portal has no
+ * business switcher, so exactly one membership is "the" membership for a
+ * request: the one with the HIGHEST ROLE (owner, then manager, then marketing,
+ * then staff; a role this code does not know ranks below all of them), and
+ * among memberships of the same rank the OLDEST (created_at, then id). See
+ * `pickMembership`.
+ *
+ * Highest role rather than plain oldest, because an admin can create a
+ * business and invite its owner by email, and that person may already be a
+ * cashier somewhere. Oldest-wins locked them out of the business they own,
+ * with no switcher to get there. The cost of this rule is the smaller one and
+ * is accepted until a switcher exists: the owner of shop B who is also a
+ * cashier at shop A does not get shop A's cashier portal view. They can still
+ * redeem for shop A's customers from the scanner they do see, because
+ * POST /api/v1/redemptions/validate checks membership of the business named
+ * in the token (rewards/server/service.ts), not this pick.
+ *
+ * The pick is made in code over ALL of the caller's active rows, never by a
+ * role filter in the query. This used to accept `allowedRoles` and add
+ * `.in("role", ...)`, which made the pick depend on the question: asked "any
+ * role?" it answered shop A, asked "owner or manager?" it skipped the cashier
+ * row and answered shop B, so the layout drew shop A's name and a cashier's
+ * rail around a settings page full of shop B's data. A role gate is a
+ * predicate applied to the single row chosen here (see `resolveStaffAccess`),
+ * so a second membership can never be reached by asking about a different
+ * role.
+ *
+ * Returns null ONLY for no session or no active membership. A read that
  * errored THROWS: it proves nothing about the caller's tenancy, so it must not
  * grant anything (still fails closed) and must not look like "no membership"
  * either - the portal layout turns null into an onboarding redirect, which
  * would bounce a working owner out of their shop during an outage. Pages reach
  * error.tsx; server actions wrap the resolvers in `guardReadFailure`.
+ *
+ * Wrapped in React's `cache`: the layout, the page and every component under
+ * them ask this several times per render, with different role lists, and they
+ * must all be reading the same row. The cache is per-request.
  */
-async function readMembership(
-  allowedRoles: readonly BusinessRole[] | null,
-): Promise<Membership | null> {
-  const supabase = await createClient();
-
+const readMembership = cache(async function readMembership(): Promise<Membership | null> {
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await getRequestUser();
   if (!user) return null;
 
-  const base = supabase
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
     .from("business_staff")
     .select("business_id, role")
     .eq("user_id", user.id)
-    .eq("status", "active");
-
-  const scoped = allowedRoles === null ? base : base.in("role", [...allowedRoles]);
-
-  // Oldest membership first, id as the tie-break. Without an ORDER BY the
-  // `.limit(1)` pick is the planner's, so a user active in two businesses could
-  // resolve to a different tenant between two calls in the same request (the
-  // layout's chrome on one shop, the page's data on another). Same order as
-  // `resolveReviewerContext` in receipts/review/access.ts.
-  const { data, error } = await scoped
+    .eq("status", "active")
+    // Oldest first, so the rows arrive in tie-break order and the read is
+    // deterministic. An ORDER BY applied after the LIMIT would order an
+    // arbitrary subset.
     .order("created_at", { ascending: true })
     .order("id", { ascending: true })
-    .limit(1)
-    .maybeSingle<{ business_id: string; role: string }>();
+    .limit(MEMBERSHIP_READ_LIMIT);
 
   if (error !== null) {
     throw new Error(`readMembership: read failed: ${error.message}`);
   }
-  if (data === null) return null;
 
-  return { userId: user.id, businessId: data.business_id, role: data.role };
-}
+  const picked = pickMembership(data ?? []);
+  if (picked === null) return null;
 
-async function readBusiness(businessId: string): Promise<OwnerBusiness | null> {
+  return { userId: user.id, businessId: picked.business_id, role: picked.role };
+});
+
+// Cached for the same reason as the membership: one render reads the same
+// business row once, however many resolvers ask.
+const readBusiness = cache(async function readBusiness(
+  businessId: string,
+): Promise<OwnerBusiness | null> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("businesses")
@@ -119,20 +186,45 @@ async function readBusiness(businessId: string): Promise<OwnerBusiness | null> {
   if (error) throw new Error(`readBusiness: read failed: ${error.message}`);
 
   return data ?? null;
+});
+
+/** The caller's one membership for this request: who, where, and as what. */
+export interface ActiveMembership {
+  userId: string;
+  role: BusinessRole;
+  business: OwnerBusiness;
 }
 
 /**
- * Resolves the signed-in caller's business by looking up their oldest active
- * `business_staff` row, then loading that business's id/slug/name/status.
+ * THE resolver. Everything else in this file, `portal-context.ts` and
+ * `receipts/review/access.ts` is a view of what this returns, so the layout,
+ * the page and a server action in one request cannot disagree about the
+ * business or the role (see `readMembership` for which membership wins).
+ *
+ * Role-agnostic and suspension-agnostic: it reports the membership, it does
+ * not judge it. Callers that gate on role or refuse a suspended tenant do so
+ * on top of this (`resolveStaffAccess`); the portal layout needs the plain
+ * answer so the suspended screen and the onboarding redirect keep working.
+ */
+export async function resolveActiveMembership(): Promise<ActiveMembership | null> {
+  const membership = await readMembership();
+  if (!membership) return null;
+
+  const business = await readBusiness(membership.businessId);
+  if (!business) return null;
+
+  return { userId: membership.userId, role: membership.role as BusinessRole, business };
+}
+
+/**
+ * Resolves the signed-in caller's business by picking one of their active
+ * `business_staff` rows (highest role, then oldest; see `readMembership`), then loading that business's id/slug/name/status.
  * Returns null if the caller has no session or no active membership. Never
  * accepts a business id from the client - this is the only path server
  * actions use to learn "whose" business they're mutating.
  */
 export async function resolveOwnerBusiness(): Promise<OwnerBusiness | null> {
-  const membership = await readMembership(null);
-  if (!membership) return null;
-
-  return readBusiness(membership.businessId);
+  return (await resolveActiveMembership())?.business ?? null;
 }
 
 /** The one user-facing refusal for a suspended tenant, shared by every write gate. */
@@ -159,12 +251,16 @@ export type StaffAccess =
 export const resolveStaffAccess = cache(async function resolveStaffAccess(
   allowedRoles: readonly BusinessRole[],
 ): Promise<StaffAccess> {
-  const membership = await readMembership(allowedRoles);
+  const membership = await resolveActiveMembership();
   if (!membership) return { ok: false, reason: "no_access" };
 
-  const business = await readBusiness(membership.businessId);
-  if (!business) return { ok: false, reason: "no_access" };
+  // The role gate is asked of the ONE membership, never used to go looking for
+  // a different one that would pass it. A role that is not allowed is the same
+  // refusal as no membership, checked before suspension so a member who could
+  // not use this surface anyway learns nothing about the tenant's standing.
+  if (!allowedRoles.includes(membership.role)) return { ok: false, reason: "no_access" };
 
+  const { business } = membership;
   if (business.status === "suspended") return { ok: false, reason: "suspended" };
 
   return {
@@ -175,7 +271,7 @@ export const resolveStaffAccess = cache(async function resolveStaffAccess(
       businessName: business.name,
       businessSlug: business.slug,
       businessStatus: business.status,
-      role: membership.role as BusinessRole,
+      role: membership.role,
     },
   };
 });

@@ -48,7 +48,7 @@ function onlyOn(column: string) {
 const ALL_OFF = onlyOn("none");
 
 const LABELS = {
-  marketing_opt_in: "Marketing messages",
+  marketing_opt_in: "Marketing emails from shops you visit",
   push_enabled: "Push notifications",
   email_enabled: "Email notifications",
   gps_fraud_opt_in: "Share your location when you scan",
@@ -57,6 +57,36 @@ const LABELS = {
 function renderSettings(consents = ALL_OFF) {
   return render(<ConsentSettings consents={consents} />);
 }
+
+describe("a marketing opt-in with no recorded consent (0091)", () => {
+  // Such a consumer is in no shop's audience. The screen has to agree with
+  // that: the switch shows OFF, one line says why, and turning it on is what
+  // records the consent.
+  it("CRITICAL: shows the switch off and says it needs confirming", () => {
+    render(<ConsentSettings consents={onlyOn("marketing_opt_in")} marketingNeedsConfirmation />);
+
+    expect(toggle(LABELS.marketing_opt_in)).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(/turn it on again to confirm/i)).toBeInTheDocument();
+  });
+
+  it("turning it on saves the opt-in and removes the note", async () => {
+    mocks.saveConsent.mockResolvedValue({ ok: true });
+    render(<ConsentSettings consents={onlyOn("marketing_opt_in")} marketingNeedsConfirmation />);
+
+    fireEvent.click(toggle(LABELS.marketing_opt_in));
+
+    await waitFor(() => expect(mocks.saveConsent).toHaveBeenCalledWith("marketing_opt_in", true));
+    await waitFor(() => expect(screen.queryByText(/turn it on again to confirm/i)).not.toBeInTheDocument());
+    expect(toggle(LABELS.marketing_opt_in)).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("shows no note for an ordinary opt-in", () => {
+    render(<ConsentSettings consents={onlyOn("marketing_opt_in")} />);
+
+    expect(toggle(LABELS.marketing_opt_in)).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(/turn it on again to confirm/i)).not.toBeInTheDocument();
+  });
+});
 
 function toggle(label: string): HTMLElement {
   return screen.getByRole("switch", { name: label });

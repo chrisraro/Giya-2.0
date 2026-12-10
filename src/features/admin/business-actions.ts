@@ -6,7 +6,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { canActOnLadder, resolveAdminContext, type AdminContext } from "./access";
-import { activateBusiness, purgeAllBusinesses, purgeBusiness, rejectBusinessVerification } from "./business-decisions";
+import {
+  activateBusiness,
+  closeBusiness,
+  purgeAllBusinesses,
+  purgeBusiness,
+  rejectBusinessVerification,
+} from "./business-decisions";
 import type { BusinessDecisionErrorCode } from "./business-decisions";
 import { createBusinessWithOwner } from "./business-create";
 import { MAX_REASON_LENGTH } from "./presenter";
@@ -129,6 +135,37 @@ export async function sendBusinessBackAction(input: unknown): Promise<BusinessAc
   return {
     ok: true,
     message: "Sent back. The owner sees your reason on their dashboard and can fix it and resubmit.",
+  };
+}
+
+/**
+ * Closes an active business (0085, `admin_close_business`). The shop stops
+ * being shown to customers at once because every consumer read filters
+ * `status = 'active'`; nothing is deleted, and there is no reopen. Same decider
+ * rule as approval: this is a listing decision, not the data erasure that
+ * `deleteBusinessAction` reserves for super_admin.
+ */
+export async function closeBusinessAction(input: unknown): Promise<BusinessActionResult> {
+  const admin = await resolveDecider();
+  if (admin === null) return fail("NOT_ALLOWED", "You do not have permission to take this action.");
+
+  const parsed = decisionSchema.safeParse(input);
+  if (!parsed.success) return fail("INVALID_INPUT", "That request could not be read. Refresh and try again.");
+
+  const outcome = await closeBusiness({
+    businessId: parsed.data.businessId,
+    reason: parsed.data.reason,
+    actorId: admin.userId,
+    requestId: randomUUID(),
+  });
+
+  if (!outcome.ok) return fail(outcome.code, outcome.message);
+
+  revalidateQueue();
+  return {
+    ok: true,
+    message:
+      "Closed. This business is no longer shown to customers. Point balances and history were kept, and nothing was deleted.",
   };
 }
 

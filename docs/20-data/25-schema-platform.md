@@ -9,7 +9,7 @@ create table public.notifications (
   id           uuid primary key default uuid_generate_v7(),
   user_id      uuid not null references public.profiles(id) on delete cascade,
   business_id  uuid references public.businesses(id) on delete set null,  -- sender tenant (null = platform)
-  campaign_id  uuid references public.campaigns(id) on delete set null,   -- marketing sends
+  campaign_id  uuid references public.campaigns(id) on delete set null,   -- marketing sends (NOT built; email sends use email_campaign_id, see 26 A25.9)
   channel      text not null check (channel in ('push','email','in_app')),
   status       text not null default 'pending' check (status in
                  ('pending','sent','delivered','failed','read')),
@@ -42,25 +42,48 @@ create table public.favorites (           -- RLS: P2
 create index favorites_user_idx on public.favorites (user_id, created_at desc);
 
 -- ============================================================ reviews
--- RLS: consumer CRUD own (published window); public read published; staff read own tenant;
--- admin moderate. One review per consumer per business, editable.
+-- AS BUILT: migration 0090_reviews.sql. Deviations from v1.0 of this block are recorded in
+-- 26 A25.10 (who may review, what a report does, the moderation columns, the 2000/1000 limits).
+-- One review per consumer per business; a deleted row is revived by the next submit.
+-- RLS: select only. Author reads own rows; owner/manager read own tenant (not deleted);
+-- platform admin reads all. `authenticated` holds a COLUMN grant that leaves out
+-- flagged_* and removed_*. `anon` has no table access: the public read is the
+-- SECURITY DEFINER function list_business_reviews (public fields, published only,
+-- active businesses only). NO client role can insert, update or delete: every write is
+-- an RPC (submit_review, delete_my_review, reply_to_review, report_review,
+-- admin_moderate_review), each of which writes its audit_logs row in the same transaction.
 create table public.reviews (
-  id           uuid primary key default uuid_generate_v7(),
+  id           uuid primary key default private.uuid_generate_v7(),
   business_id  uuid not null references public.businesses(id) on delete cascade,
   consumer_id  uuid not null references public.consumers(id) on delete cascade,
   rating       integer not null check (rating between 1 and 5),
-  comment      text check (char_length(comment) <= 2000),
-  photos       jsonb not null default '[]',
+  comment      text check (comment is null or char_length(comment) between 1 and 2000),
+  photos       jsonb not null default '[]',             -- kept from v1.0; never written (photos not built)
   status       text not null default 'published' check (status in ('published','flagged','removed')),
-  is_verified_customer boolean not null default false,  -- had ≥1 approved receipt at review time
-  reply_text   text,                                    -- single business reply
-  replied_by   uuid references public.profiles(id),
+                                                        -- 'removed' = hidden by an admin; 'flagged' is
+                                                        -- reserved for a future automated hold (unwritten)
+  is_verified_customer boolean not null default false,  -- always true on write: see 26 A25.10
+  reply_text   text check (reply_text is null or char_length(reply_text) between 1 and 1000),
+  replied_by   uuid references public.profiles(id),     -- single business reply, editable
   replied_at   timestamptz,
-  flagged_reason text,
+  flagged_reason text check (flagged_reason is null or char_length(flagged_reason) between 1 and 1000),
+  flagged_by   uuid references public.profiles(id),     -- the business's open report; does NOT hide
+  flagged_at   timestamptz,
+  removed_reason text,                                  -- the admin's reason while status = 'removed'
+  removed_by   uuid references public.profiles(id),
+  removed_at   timestamptz,
+  edited_at    timestamptz,                             -- the author's last edit (updated_at also moves on reply/report)
   unique (business_id, consumer_id)
   -- +audit, +deleted_at
 );
 create index reviews_biz_idx on public.reviews (business_id, status, created_at desc);
+create index reviews_public_idx on public.reviews (business_id, created_at desc, id desc)
+  where status = 'published' and deleted_at is null;    -- the public page and the rating trigger
+create index reviews_consumer_idx on public.reviews (consumer_id);
+create index reviews_flagged_idx on public.reviews (flagged_at desc)
+  where flagged_at is not null and deleted_at is null;  -- admin: open reports first
+-- trigger reviews_refresh_business_rating: after insert/update/delete, recomputes
+-- businesses.rating_avg / rating_count under the business row lock (FOR NO KEY UPDATE).
 
 -- ============================================================ qr_codes
 -- RLS: P1 manage; resolution is public via short code endpoint.

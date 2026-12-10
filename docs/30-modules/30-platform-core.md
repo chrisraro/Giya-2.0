@@ -27,6 +27,12 @@ Supabase Auth (GoTrue) is the credential authority: signup, login, OAuth, passwo
 1. Client: `supabase.auth.signUp({email, password})` (rate limit 10/min per IP + identifier per 13).
 2. DB trigger on `auth.users` insert creates `profiles` (display_name from email prefix placeholder) + `consumers` row (defaults: `push_enabled=true`, `email_enabled=true`, `marketing_opt_in=false`, `gps_fraud_opt_in=false`, unique `referral_code` generated).
 3. Consent capture: registration form records ToS/privacy acceptance (versioned — §6.4) and the *separate* marketing checkbox → `consumers.marketing_opt_in` (RA 10173, per 15).
+   - **As built.** `/signup` and `/business/signup` show one required, unticked checkbox that gates the email form and both social buttons. `user_consents` can only be written by the account itself, so the rows are written at the first authenticated moment:
+     - sign-up that returns a session: immediately, by `recordLegalAcceptance`;
+     - email confirmation: the tick is stamped on the auth user (`user_metadata.legal_acceptance`) and `/auth/callback` writes the rows when the link is opened (a password sign-in does the same through `resolveLegalAcceptance`);
+     - Google or Facebook: the tick travels in a first-party cookie (`giya_legal_acceptance`, path `/auth/callback`, 10 minutes, cleared after one use) and `/auth/callback` writes the rows. The cookie is a claim about the person holding the browser, not a secret; it is attached to whichever account that browser then authenticates as.
+   - **Accounts that never saw the checkbox** (a first-time social sign-in from `/login` or `/business/login`, and every account older than the checkbox) are never recorded silently. `/auth/callback`, both password sign-in pages and `/onboarding` send them to `/accept-terms?next=…`, which asks once and then continues. Declining is signing out. The login pages clear the cookie before their social buttons leave the page, so a tick left by somebody else on a shared device cannot be attached to them. `/admin` destinations are not gated.
+   - This is asked at sign-in, not enforced on every request: a signed-in session that predates the check is not interrupted until its next sign-in (or `/onboarding`). The per-request `403 CONSENT_REQUIRED` gate of §6.4 is still `[V1]`.
 4. Redirect to `/verify-email`. Referral deep link `?ref={code}` stores `consumers.referred_by` at trigger time [V1 — referral campaigns].
 
 ### 2.2 Business registration [MVP]
@@ -74,6 +80,7 @@ After auth, `resolveHomeSurface(claims)`: `is_platform_admin` → `/admin`; ≥1
 - Source: `app_metadata.biz` claim map (≤20 memberships; `biz_overflow` falls back to a `business_staff` query per 12).
 - Active tenant = `giya_biz` cookie (httpOnly, validated against claims in middleware on every `(business)` request; invalid/missing → switcher screen). All `(business)` server code reads tenant from this validated context — never from client input.
 - Switcher UI: business logo/name/role badge/status chip; switching busts TanStack Query cache (`query-keys` are tenant-prefixed per 14).
+- **Not built yet (no `giya_biz` cookie, no switcher screen). Interim rule, in code:** a request has exactly one membership, picked in code from the caller's `active` `business_staff` rows: the **highest role wins** (owner, then manager, then marketing, then staff; an unknown role ranks last) and **the oldest row breaks a tie** (`created_at`, then `id`). It is resolved once in `src/features/businesses/server/resolve-owner-business.ts` (`resolveActiveMembership`). The portal layout (business name, role, navigation, review badge), every page's role gate and every portal server action read that same row; a role gate is a check on it, never a filter that selects a different membership. Highest role rather than oldest, because an admin can create a business and invite its owner by email: an invitee who was already a cashier elsewhere must not be locked out of the business they own. Consequence until the switcher ships: someone active in two businesses gets the portal of the one where they hold the higher role and cannot open the other one's portal view (the owner of B who also cashiers at A does not see A's cashier screen). Counter redemption for the other business still works from the scanner they do see, because `POST /redemptions/validate` checks membership of the business named in the token, not the portal's.
 
 ### 3.3 Onboarding states
 - `profiles.onboarded_at is null` → consumer first-run wizard at `/onboarding`: display name, city (`consumers.city_id` from `ref_cities`), locale, notification permission prompt, optional birth date (§4.3). Completion sets `onboarded_at=now()` (Server Action). Skippable except display name; skip still sets `onboarded_at` (wizard never re-traps).
@@ -96,7 +103,7 @@ Client crops square → upload to `avatars` bucket (public-read per 15), path `a
 ### 4.4 Preferences & privacy [MVP]
 | Toggle | Column | Effect |
 |---|---|---|
-| Marketing messages | `consumers.marketing_opt_in` | Gates all `campaign_push`/marketing-kind sends (§5.5) |
+| Marketing emails from shops you visit | `consumers.marketing_opt_in` | Gates all `campaign_push`/marketing-kind sends (§5.5). Every change is recorded with a timestamp in `marketing_consent_events` (migration `0091`) |
 | Push notifications | `consumers.push_enabled` | Suppresses `push` channel fan-out entirely |
 | Email notifications | `consumers.email_enabled` | Suppresses `email` channel fan-out |
 | GPS fraud check | `consumers.gps_fraud_opt_in` | Enables `submitted_lat/lng` capture on receipts (24); off = EXIF GPS stripped (15) |
@@ -132,7 +139,7 @@ Adding a kind = code + this table (never schema, 25). `data` always `{route, par
 | `points_adjusted` | [MVP] | in_app | `{business_id, points, adjust_reason}` | `/wallet` |
 | `reward_expiring` | [V1] | push, in_app | `{claim_id, expires_at}` | `/rewards/claims/{claim_id}` — sent T-72h and T-24h (`../30-modules/33-consumer-pwa.md`) |
 | `points_expiring` | [V1] | push, in_app | `{business_id, points, expires_on}` — T-30d/T-7d per `../30-modules/35-points-engine.md` | `/wallet/{business_id}` |
-| `campaign_push` | [V1] | push, in_app, email | `{campaign_id, business_id}` | `/b/{slug}?c={campaign_id}` |
+| `campaign_push` | [V1] | push, in_app, email (as built in `0091`: **email only**, `{email_campaign_id, business_id}`) | `{campaign_id, business_id}` | `/b/{slug}?c={campaign_id}` |
 | `announcement` | [MVP] | in_app | `{announcement_id}` | `/announcements/{id}` |
 | `birthday_greeting` | [V1] | push | `{business_id, campaign_id}` | `/b/{slug}` |
 | `export_ready` | [V1] | email, in_app | `{export_id}` | signed URL screen |

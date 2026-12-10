@@ -30,12 +30,19 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({ auth: { getUser: mocks.getUser }, from: mocks.from })),
 }));
 
+// The shared resolver is `resolveActiveMembership` now: it hands back the user
+// id and role along with the business, so the portal context asks nothing
+// about the session or the membership itself.
 vi.mock("./resolve-owner-business", () => ({
-  resolveOwnerBusiness: vi.fn(async () => mocks.state.business),
+  resolveActiveMembership: vi.fn(async () =>
+    mocks.state.business === null || mocks.state.user === null
+      ? null
+      : { userId: mocks.state.user.id, role: "manager", business: mocks.state.business },
+  ),
 }));
 
 const { initialsOf, resolvePortalContext } = await import("./portal-context");
-const { resolveOwnerBusiness } = await import("./resolve-owner-business");
+const { resolveActiveMembership } = await import("./resolve-owner-business");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -48,16 +55,23 @@ beforeEach(() => {
 describe("resolvePortalContext", () => {
   it("delegates the tenancy answer to the shared resolver instead of asking again", async () => {
     await resolvePortalContext();
-    expect(resolveOwnerBusiness).toHaveBeenCalledTimes(1);
+    expect(resolveActiveMembership).toHaveBeenCalledTimes(1);
     // No second business_staff query of its own.
     expect(mocks.from).toHaveBeenCalledWith("profiles");
     expect(mocks.from).not.toHaveBeenCalledWith("business_staff");
+    // And no session round trip of its own: the user id is the membership's.
+    expect(mocks.getUser).not.toHaveBeenCalled();
   });
 
   it("returns the caller's own business and display name", async () => {
     const context = await resolvePortalContext();
     expect(context?.business.name).toBe("Kape Diaria");
     expect(context?.displayName).toBe("Karla Mendoza");
+  });
+
+  it("carries the role from the same membership the business came from", async () => {
+    const context = await resolvePortalContext();
+    expect(context?.role).toBe("manager");
   });
 
   it("pins the profile read to the signed-in user rather than trusting RLS to leave one row", async () => {

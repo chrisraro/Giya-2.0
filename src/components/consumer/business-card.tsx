@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ShopImage } from "@/components/consumer/shop-image";
 import { Card } from "@/components/ui/card";
 import type { BusinessSummary } from "@/features/businesses/server/public-repo";
+import { formatAverage } from "@/features/reviews/format";
+import type { BusinessRating } from "@/features/reviews/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -22,8 +24,19 @@ import { cn } from "@/lib/utils";
  * points-per-peso are deliberately absent: neither exists in the data model
  * (there is no geolocation in this app and no per-business earn rate on
  * `businesses`), and the previous version printed both from fixtures.
+ *
+ * `rating` is the shop's average review score and is optional: a caller that
+ * has it (see `getBusinessRatings`, one query for the whole list) passes it,
+ * and a shop with no reviews simply has none. The star is a text glyph because
+ * the star icon is not in the app's icon-font subset.
  */
-export function BusinessCard({ business }: { business: BusinessSummary }) {
+export function BusinessCard({
+  business,
+  rating,
+}: {
+  business: BusinessSummary;
+  rating?: BusinessRating | undefined;
+}) {
   const caption = [business.businessTypeName, business.cityName].filter(Boolean).join(" · ");
 
   return (
@@ -52,6 +65,20 @@ export function BusinessCard({ business }: { business: BusinessSummary }) {
           {caption ? (
             <span className="mt-0.5 block truncate text-body-s text-on-surface-variant">
               {caption}
+            </span>
+          ) : null}
+          {rating ? (
+            <span className="mt-0.5 flex items-center gap-1 text-body-s text-on-surface-variant">
+              <span aria-hidden className="text-primary">
+                ★
+              </span>
+              <span className="sr-only">Rated</span>
+              {formatAverage(rating.average)}
+              <span aria-hidden>({rating.count.toLocaleString("en-PH")})</span>
+              <span className="sr-only">
+                out of 5 from {rating.count.toLocaleString("en-PH")}{" "}
+                {rating.count === 1 ? "review" : "reviews"}
+              </span>
             </span>
           ) : null}
         </span>
