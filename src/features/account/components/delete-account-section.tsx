@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/text-field";
 import { GENERIC_FAILURE, reportThrown } from "@/features/identity/messages";
+import { purgeDeviceAfterAccountDeletion } from "@/features/pwa/account-purge";
 
 import { deleteMyAccount } from "../actions";
 import { DELETE_CONFIRMATION_WORD, isDeleteConfirmation } from "../confirmation";
@@ -52,6 +53,14 @@ export function DeleteAccountSection() {
       // `pending` is deliberately left true: the account no longer exists, and
       // re-enabling the button for the moment before the page changes would
       // offer an action that can only fail.
+      //
+      // The same device purge a logout does, plus this account's queued
+      // receipts, which can never be replayed now. Not awaited: nothing on the
+      // phone may hold somebody on the screen of an account that is gone.
+      void purgeDeviceAfterAccountDeletion(
+        typeof navigator === "undefined" ? undefined : navigator.serviceWorker,
+      );
+
       router.replace("/login");
       router.refresh();
     } catch (thrown) {

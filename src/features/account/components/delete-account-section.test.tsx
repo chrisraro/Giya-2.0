@@ -10,9 +10,13 @@ const mocks = vi.hoisted(() => ({
   deleteMyAccount: vi.fn(),
   replace: vi.fn(),
   refresh: vi.fn(),
+  purgeDevice: vi.fn(),
 }));
 
 vi.mock("@/features/account/actions", () => ({ deleteMyAccount: mocks.deleteMyAccount }));
+vi.mock("@/features/pwa/account-purge", () => ({
+  purgeDeviceAfterAccountDeletion: mocks.purgeDevice,
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace, refresh: mocks.refresh }),
 }));
@@ -53,6 +57,41 @@ describe("DeleteAccountSection", () => {
     fireEvent.click(deleteButton());
 
     await waitFor(() => expect(mocks.deleteMyAccount).toHaveBeenCalledWith("DELETE"));
+  });
+
+  it("CRITICAL: purges this device once the account is gone, and before leaving", async () => {
+    // Cached pages carry the name and balance of an account that no longer
+    // exists, and its queued receipts can never be replayed (doc 41 section 1,
+    // PURGE_USER_CACHES on "logout, account deletion").
+    mocks.purgeDevice.mockResolvedValue(undefined);
+    render(<DeleteAccountSection />);
+    typeWord("DELETE");
+    fireEvent.click(deleteButton());
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/login"));
+    expect(mocks.purgeDevice).toHaveBeenCalledTimes(1);
+    expect(mocks.purgeDevice.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.replace.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("CRITICAL: a purge that never settles cannot hold the consumer on the screen", async () => {
+    mocks.purgeDevice.mockReturnValue(new Promise(() => {}));
+    render(<DeleteAccountSection />);
+    typeWord("DELETE");
+    fireEvent.click(deleteButton());
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/login"));
+  });
+
+  it("does not purge the device when the account was not deleted", async () => {
+    mocks.deleteMyAccount.mockResolvedValue({ ok: false, message: "No." });
+    render(<DeleteAccountSection />);
+    typeWord("DELETE");
+    fireEvent.click(deleteButton());
+
+    await screen.findByRole("alert");
+    expect(mocks.purgeDevice).not.toHaveBeenCalled();
   });
 
   it("leaves for /login once the account is gone", async () => {

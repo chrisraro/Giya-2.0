@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 
 import { ReceiptOutbox } from "@/components/pwa/receipt-outbox";
 import { listActiveBusinesses } from "@/features/businesses/server/public-repo";
@@ -12,6 +13,7 @@ import {
 } from "@/features/receipts/scan-entry";
 import { loadScanPreviewRule } from "@/features/receipts/server/preview-rule";
 import { loadScanTargets } from "@/features/receipts/server/scan-targets";
+import { getRequestUser } from "@/lib/supabase/request-user";
 
 export const metadata: Metadata = {
   title: "Scan a receipt | Giya",
@@ -61,6 +63,24 @@ export default async function ScanPage({
       </main>
     );
   }
+
+  // WHOSE PHONE THIS IS. Both islands below are scoped to it: the queue card
+  // shows only this consumer's rows and drains only those, and the capture
+  // screen stamps it on anything it queues. Without it, a shared phone hands
+  // the previous consumer's queued receipts to the next one, and the drain
+  // deletes them on the 403 the user-scoped storage path guarantees. See
+  // src/features/pwa/outbox.ts.
+  //
+  // `notFound()`, matching /receipts: middleware already redirects a signed-out
+  // visitor away from /scan (src/middleware.ts), so this is the belt to that
+  // brace and not the gate.
+  //
+  // The request-scoped cached read: the consumer layout already asked, so this
+  // costs no second Auth round trip (src/lib/supabase/request-user.ts).
+  const {
+    data: { user },
+  } = await getRequestUser();
+  if (!user) notFound();
 
   // Read on the SERVER: OCR_SERVICE_URL is a server secret and must not be
   // inlined into the client bundle. Only the boolean crosses the boundary, and
@@ -147,9 +167,13 @@ export default async function ScanPage({
         component and renders nothing for an empty queue, so it costs a page
         with no backlog one IndexedDB read.
       */}
-      <ReceiptOutbox />
+      <ReceiptOutbox userId={user.id} />
 
-      <ReceiptCapture businessId={businessId} showOcrStubNote={showOcrStubNote} />
+      <ReceiptCapture
+        businessId={businessId}
+        userId={user.id}
+        showOcrStubNote={showOcrStubNote}
+      />
 
       {/* Rendered ONLY with both a shop to name and that shop's own rule to
           compute under. ScanPreview falls back to 1 point per peso when given

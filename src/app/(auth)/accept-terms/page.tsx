@@ -9,7 +9,8 @@ import {
   LegalAcceptanceField,
 } from "@/components/auth/legal-acceptance-field";
 import { Button } from "@/components/ui/button";
-import { recordLegalAcceptance, signOut } from "@/features/identity/actions";
+import { LogoutForm } from "@/components/pwa/logout-form";
+import { recordLegalAcceptance } from "@/features/identity/actions";
 import { LEGAL_ACCEPTANCE_PATH } from "@/features/identity/consents";
 import { GENERIC_FAILURE } from "@/features/identity/messages";
 import { getSafeRedirect } from "@/lib/auth/safe-redirect";
@@ -79,11 +80,14 @@ function AcceptTermsInner() {
       title="Before you continue"
       subtitle="Please read and agree to our Terms of Service and Privacy Policy. We ask this once."
       footer={
-        <form action={signOut}>
+        // LogoutForm, like every other sign-out in the app: an existing account
+        // sent here to accept new terms may already have cached consumer pages
+        // on this device (src/app/logout-purge-coverage.test.ts holds the line).
+        <LogoutForm>
           <button type="submit" className="text-label-l text-on-surface-variant hover:underline">
             I do not agree. Sign me out.
           </button>
-        </form>
+        </LogoutForm>
       }
     >
       <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate>
