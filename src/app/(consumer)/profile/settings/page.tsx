@@ -6,6 +6,8 @@ import { ExportDataButton } from "@/features/account/components/export-data-butt
 import { ConsentSettings } from "@/features/identity/components/consent-settings";
 import { CONSENTS_LOAD_FAILED } from "@/features/identity/messages";
 import { getMyConsents, getMyConsumerProfile } from "@/features/identity/server/repo";
+import { PushDeviceControl } from "@/features/push/components/push-device-control";
+import { getMyPushAvailability } from "@/features/push/server/availability";
 
 // The screen 0021 has been waiting for.
 //
@@ -35,6 +37,9 @@ export default async function ProfileSettingsPage() {
   if (!profile) redirect(`/login?next=${encodeURIComponent("/profile/settings")}`);
 
   const result = await getMyConsents();
+  // Null when this deployment has no VAPID keys or migration 0092 is not
+  // applied; the control then says "not available yet". Never throws.
+  const push = await getMyPushAvailability();
 
   return (
     <main className="mx-auto max-w-md px-4 pt-6 pb-8">
@@ -67,6 +72,12 @@ export default async function ProfileSettingsPage() {
           {CONSENTS_LOAD_FAILED}
         </p>
       )}
+
+      {/* The device half of push: the switch above is the account preference,
+          this registers (or removes) this browser. Outside the consent branch,
+          so a failed consent read does not hide the way to turn push OFF. The
+          permission prompt appears only after its button is tapped. */}
+      <PushDeviceControl vapidPublicKey={push.available ? push.publicKey : null} />
 
       {/* OUTSIDE the consent branch on purpose. Access and erasure are rights
           under RA 10173, not preferences, so a failed consent read above must

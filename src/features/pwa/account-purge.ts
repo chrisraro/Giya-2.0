@@ -1,3 +1,4 @@
+import { unsubscribeThisDevice } from "@/features/push/client";
 import { postUserCachePurge } from "@/lib/pwa/logout-purge";
 
 import { forgetActiveUser, readActiveUser } from "./active-user";
@@ -7,7 +8,8 @@ import { deleteOutboxItem, listOutboxItemsForUser } from "./outbox";
  * What a DELETED account leaves on this device, removed (doc 41 section 1's
  * message table: PURGE_USER_CACHES fires on "logout, account deletion").
  *
- * Three things, in the order that matters if the page unloads part-way:
+ * Four things, in the order that matters if the page unloads part-way (the
+ * push unsubscribe sits between 1 and 2 and is described where it is called):
  *
  *  1. The cached pages. Posted to the worker synchronously, before any await,
  *     exactly as LogoutForm does: `giya-pages-*` holds server-rendered
@@ -30,6 +32,11 @@ export async function purgeDeviceAfterAccountDeletion(
   container: ServiceWorkerContainer | undefined | null,
 ): Promise<void> {
   postUserCachePurge(container);
+
+  // Push: unsubscribe this browser. The server already deleted the account's
+  // subscription rows (delete-account.ts); this kills the endpoint itself, so
+  // even a row that survived as a leftover has nowhere to deliver. Never throws.
+  await unsubscribeThisDevice(container);
 
   try {
     const userId = await readActiveUser();

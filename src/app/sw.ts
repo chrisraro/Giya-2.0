@@ -10,6 +10,7 @@ import { submitCapturedReceipt } from "../features/receipts/upload";
 import { isStaleGiyaCache } from "../lib/pwa/cache-names";
 import { OUTBOX_CHANGED_MESSAGE, swMessageAction } from "../lib/pwa/messages";
 import { purgeUserCaches } from "../lib/pwa/purge";
+import { notificationFromPush, openNotificationTarget } from "../lib/pwa/push-handlers";
 import { giyaRouteSpecs, toRuntimeCaching } from "../lib/pwa/runtime-caching";
 
 /**
@@ -57,8 +58,38 @@ type ServiceWorkerScope = {
     type: "sync",
     listener: (event: { readonly tag: string; waitUntil(promise: Promise<unknown>): void }) => void,
   ): void;
+  /** Web Push (doc 41 section 5). `data` is null for a push with no payload. */
+  addEventListener(
+    type: "push",
+    listener: (event: {
+      readonly data: { json(): unknown } | null;
+      waitUntil(promise: Promise<unknown>): void;
+    }) => void,
+  ): void;
+  addEventListener(
+    type: "notificationclick",
+    listener: (event: {
+      readonly notification: { close(): void; readonly data: unknown };
+      waitUntil(promise: Promise<unknown>): void;
+    }) => void,
+  ): void;
+  readonly location: { readonly origin: string };
+  readonly registration: {
+    showNotification(title: string, options: Record<string, unknown>): Promise<void>;
+  };
   readonly clients: {
-    matchAll(options?: { type?: string }): Promise<{ postMessage(message: unknown): void }[]>;
+    matchAll(options?: {
+      type?: string;
+      includeUncontrolled?: boolean;
+    }): Promise<
+      {
+        readonly url: string;
+        postMessage(message: unknown): void;
+        focus(): Promise<unknown>;
+        navigate(url: string): Promise<unknown>;
+      }[]
+    >;
+    openWindow(url: string): Promise<unknown>;
   };
 };
 
@@ -137,6 +168,35 @@ const outboxSchedule = createBackoffSchedule();
 self.addEventListener("sync", (event) => {
   if (!isOutboxSyncTag(event.tag)) return;
   event.waitUntil(replayOutbox());
+});
+
+// Doc 41 section 5: Web Push. What is shown, and where a tap may go, is decided
+// in ../lib/pwa/push-handlers.ts and tested there by execution; this is wiring.
+//
+// EVERY push shows a notification, including one whose payload cannot be read:
+// the subscription was created with `userVisibleOnly: true`, and a push that
+// shows nothing is one the browser shows a warning for and may revoke over.
+self.addEventListener("push", (event) => {
+  let payload: unknown = null;
+  try {
+    payload = event.data === null ? null : event.data.json();
+  } catch {
+    // Not JSON. notificationFromPush answers the generic notification.
+  }
+  const shown = notificationFromPush(payload, self.location.origin);
+  event.waitUntil(self.registration.showNotification(shown.title, shown.options));
+});
+
+// A tap: close it, then focus an open Giya window on the route or open one.
+// The route is re-validated as same-origin inside openNotificationTarget.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data;
+  const route =
+    typeof data === "object" && data !== null ? (data as { route?: unknown }).route : undefined;
+  event.waitUntil(
+    openNotificationTarget(route, { origin: self.location.origin, clients: self.clients }),
+  );
 });
 
 async function replayOutbox(): Promise<void> {

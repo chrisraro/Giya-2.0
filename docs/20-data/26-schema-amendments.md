@@ -80,6 +80,36 @@ See decision summary. No DDL ratified.
 
 ---
 
+### A21.6 New tables `push_subscriptions` + `push_deliveries` (Web Push instead of FCM) — source `../30-modules/41-pwa-offline.md` §5 amendment · [MVP] · migration `0092_push_subscriptions.sql` (written 2026-12-10, applied by the owner)
+
+**Deviation from v1.0.** Docs 21, 39, 41 and 42 chose Firebase Cloud Messaging and reserved `user_devices.fcm_token` for it. No Firebase project exists, so push is built as standard Web Push with VAPID keys (reasons and the full design in doc 41 §5). A Web Push subscription is an endpoint plus two keys and is not a device/session row, so it gets its own table. `user_devices.fcm_token` is left in place, unused, so a later move to FCM needs no undo.
+
+```sql
+create table public.push_subscriptions (
+  id           uuid primary key default private.uuid_generate_v7(),
+  user_id      uuid not null references public.profiles(id) on delete cascade,
+  endpoint     text not null unique,          -- https only, <= 2048; the subscription's identity
+  p256dh       text not null,                 -- RFC 8291 public key, base64url
+  auth         text not null,                 -- RFC 8291 auth secret, base64url
+  user_agent   text,                          -- label only
+  created_at   timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+
+-- Idempotency ledger for notify.push: claimed BEFORE each send.
+create table public.push_deliveries (
+  notification_id uuid not null references public.notifications(id) on delete cascade,
+  subscription_id uuid not null references public.push_subscriptions(id) on delete cascade,
+  created_at      timestamptz not null default now(),
+  primary key (notification_id, subscription_id)
+);
+```
+
+- **RLS.** `push_subscriptions`: owner `select` and `delete` only (`user_id = auth.uid()`). No client `insert`/`update` grant: registration is a server write under the service role, because re-registering an endpoint another account still holds must **move** the row (a shared phone changed hands) and RLS must not let one user do that to another's row. `p256dh` and `auth` are not readable by any client role (column grants). `push_deliveries`: RLS on, no policies, service role only.
+- **Hard delete** (golden rule 7's exception): a subscription is a delivery credential, not business data. Removed on "turn off", on a 404/410 from the push service, and on account deletion. No audit columns, no `deleted_at`.
+- **Not exported** in the account data export: the row is nothing but a live credential.
+- Structural pgTAP: `supabase/tests/push_subscriptions_0092_smoke.sql`.
+
 ## Amendments to `22-schema-catalog.md`
 
 No amendments proposed against the catalog schema in v1.1.

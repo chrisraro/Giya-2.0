@@ -70,6 +70,20 @@ describe("purgeDeviceAfterAccountDeletion", () => {
     await pending;
   });
 
+  it("CRITICAL: unsubscribes this browser from push, so nothing can arrive for a deleted account", async () => {
+    const unsubscribe = vi.fn(async () => true);
+    const container = {
+      controller: null,
+      getRegistration: async () => ({
+        pushManager: { getSubscription: async () => ({ endpoint: "https://fcm.googleapis.com/x", unsubscribe }) },
+      }),
+    } as unknown as ServiceWorkerContainer;
+
+    await purgeDeviceAfterAccountDeletion(container);
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it("never throws when storage is unavailable", async () => {
     vi.stubGlobal("indexedDB", undefined);
 

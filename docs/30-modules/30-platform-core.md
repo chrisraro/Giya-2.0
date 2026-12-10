@@ -148,6 +148,8 @@ Adding a kind = code + this table (never schema, 25). `data` always `{route, par
 | `reward_claim_expired` | [V1] | in_app | `{claim_id, points_refunded}` — claim expiry sweep (`../30-modules/35-points-engine.md` §6) | `/rewards/claims/{claim_id}` |
 | `ai_budget_warning` | [V1] | in_app, email | `{business_id, spend_micros, cap_micros}` — 80% AI budget warn (`../30-modules/38-ai-rag-platform.md` §10) | `/business/settings` |
 
+**Push as built (2026-12-10).** The `push` entries in the table above are the plan. What the build delivers by push is `points_awarded` and `receipt_rejected` only, as standard Web Push with VAPID keys rather than FCM, to browsers the consumer subscribed on `/profile/settings`; `push_enabled` and suspension are re-checked in the worker. Canon: `41-pwa-offline.md` §5 amendment; the per-kind reasoning is in `src/features/notifications/kinds.ts`.
+
 ### 5.4 Transactional vs marketing
 Kinds are classed `transactional` (everything above except `campaign_push`, `birthday_greeting`, `announcement` with `audience` marketing intent) or `marketing`. Classification lives on the kind entry and drives §5.5.
 

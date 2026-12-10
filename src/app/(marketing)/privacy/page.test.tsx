@@ -30,6 +30,7 @@ describe("privacy policy: who receives data", () => {
     "Meta (Facebook)",
     "Google sign-in",
     "Sentry",
+    "Your browser's push service",
   ])("CRITICAL: names %s and says what it receives and why", (name) => {
     render(<PrivacyPage />);
 
@@ -45,8 +46,9 @@ describe("privacy policy: who receives data", () => {
   });
 
   it("CRITICAL: does not name a processor the code does not call", () => {
-    // PayMongo has a client module nothing imports, and push delivery (FCM) is
-    // not wired at all. Listing them would be inventing a disclosure.
+    // PayMongo has a client module nothing imports, and push is standard Web
+    // Push with no Firebase/FCM account behind it. Listing them would be
+    // inventing a disclosure.
     render(<PrivacyPage />);
 
     const list = screen.getByRole("list", { name: "Service providers" });

@@ -38,6 +38,10 @@ import type { SupabaseServerClient } from "@/lib/api/handler";
 //      points_transactions rule_snapshot, and actor_id - the staff member behind
 //                          a manual adjustment is somebody else's personal data
 //      user_devices        fcm_token, a live push credential
+//      push_subscriptions  not exported at all (0092): the row is an endpoint and
+//                          two keys, i.e. nothing but a live push credential,
+//                          and the device it belongs to is already listed
+//                          under user_devices
 //    export.test.ts pins this list.
 
 /** PostgREST's default row cap; one page of every section read. */

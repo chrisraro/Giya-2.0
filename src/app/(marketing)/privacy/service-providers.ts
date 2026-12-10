@@ -16,7 +16,9 @@
 // DELIBERATELY ABSENT, because nothing sends them anything today:
 //   * PayMongo - src/lib/integrations/paymongo.ts exists and nothing imports it.
 //   * Firebase Cloud Messaging - `user_devices.fcm_token` is a column no code
-//     writes; push delivery is not wired.
+//     writes. Push is standard Web Push (doc 41 section 5, 2026-12-10
+//     amendment), which has no Firebase account behind it; what it does involve
+//     is the browser maker's own push service, listed below.
 //   * A self-hosted vLLM endpoint - src/lib/ai/vllm.ts has no caller.
 //   * OpenStreetMap Nominatim - called only for a BUSINESS's own address in the
 //     business portal (src/lib/maps/geocode.ts), so it is described under
@@ -109,5 +111,23 @@ export const SERVICE_PROVIDERS: readonly ServiceProvider[] = [
       "Only if error monitoring is turned on: a technical report of an error, which can include your internal account ID and the address of the page. We strip email addresses, IP addresses, cookies and the contents of requests before it is sent.",
     why: "To find and fix errors.",
     source: "src/lib/observability/sentry.ts",
+  },
+  // Web Push. NOT a company Giya has an account with: every browser delivers
+  // push through its maker's service, and the browser picks it when the person
+  // turns push on. Listed because it is still a recipient of a transmission
+  // (RA 10173 section 16(c)). The message is encrypted to keys only that
+  // browser holds (RFC 8291), so "cannot read it" is a property of the
+  // protocol and not a promise about anyone's conduct.
+  //
+  // OWNER DECISION PENDING: this entry was added WITHOUT bumping
+  // LEGAL_PAGE_VERSIONS.privacy. A bump sends every existing account through
+  // /accept-terms again, and push stays off until VAPID keys are set and
+  // migration 0092 is applied. Bump it in the change that turns push on.
+  {
+    name: "Your browser's push service",
+    receives:
+      "Only if you turn on push notifications on a device: an encrypted message for that browser, sent through the service run by the browser's maker (Google, Mozilla, Apple or Microsoft). It cannot read the message. It can see that Giya sent one, when, and to which browser.",
+    why: "To deliver a push notification to a device where you turned push on. Browsers only accept push through their maker's own service, so Giya does not choose it.",
+    source: "src/lib/push/send.ts, src/workers/notify/push.ts",
   },
 ];

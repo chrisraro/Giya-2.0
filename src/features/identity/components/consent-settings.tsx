@@ -55,7 +55,10 @@ const NOTIFICATION_CONSENTS: readonly ConsentRow[] = [
     column: "push_enabled",
     label: "Push notifications",
     description:
-      "Alerts on your device when a receipt is approved, a reward is ready, or points are about to expire.",
+      // Names only what a push is actually sent for today
+      // (src/features/notifications/kinds.ts), and points at the device
+      // control that has to be on as well.
+      "Alerts on your devices when a receipt is approved or needs another look. Turn them on for each device under Push on this device, below.",
   },
   {
     column: "email_enabled",

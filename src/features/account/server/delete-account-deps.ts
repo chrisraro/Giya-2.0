@@ -189,6 +189,13 @@ export function buildDeleteAccountDeps(args: {
       return toStep(error);
     },
 
+    async deletePushSubscriptions(userId) {
+      const { error } = await service.from("push_subscriptions").delete().eq("user_id", userId);
+      // The code deploys before 0092 is applied. No table means no subscriptions.
+      if (error !== null && MISSING_TABLE_CODES.has(error.code)) return { ok: true };
+      return toStep(error);
+    },
+
     async deleteFavorites(userId) {
       const { error } = await service.from("favorites").delete().eq("user_id", userId);
       return toStep(error);

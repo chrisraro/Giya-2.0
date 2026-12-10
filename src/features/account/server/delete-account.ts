@@ -139,6 +139,14 @@ export interface DeleteAccountDeps {
   ): Promise<StepResult>;
   anonymizeConsumer(userId: string): Promise<StepResult>;
   deleteDevices(userId: string): Promise<StepResult>;
+  /**
+   * Remove every Web Push subscription (migration 0092), so no push can reach
+   * a device after the account is gone. Hard delete: a subscription is a
+   * delivery credential, not business data. A database without the table yet
+   * is a success. The browser's own subscription is removed by the client
+   * (src/features/pwa/account-purge.ts).
+   */
+  deletePushSubscriptions(userId: string): Promise<StepResult>;
   deleteFavorites(userId: string): Promise<StepResult>;
   /**
    * Take the user's reviews off every shop's page (migration 0090): stamp
@@ -291,6 +299,7 @@ export async function deleteAccount(
   };
 
   await cleanup("devices", () => deps.deleteDevices(userId));
+  await cleanup("push_subscriptions", () => deps.deletePushSubscriptions(userId));
   await cleanup("favorites", () => deps.deleteFavorites(userId));
   await cleanup("reviews", () => deps.removeReviews(userId));
   await cleanup("notifications", () => deps.deleteNotifications(userId));

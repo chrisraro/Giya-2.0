@@ -26,6 +26,14 @@ vi.mock("@/features/identity/actions", () => ({
 vi.mock("@/features/account/actions", () => ({
   deleteMyAccount: vi.fn(),
 }));
+// Push availability is decided on the server (VAPID keys + migration 0092).
+const push = vi.hoisted(() => ({ getMyPushAvailability: vi.fn() }));
+vi.mock("@/features/push/server/availability", () => push);
+vi.mock("@/features/push/actions", () => ({
+  savePushSubscription: vi.fn(),
+  removePushSubscription: vi.fn(),
+  isMyPushSubscription: vi.fn(async () => false),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
   redirect: (url: string) => {
@@ -57,6 +65,23 @@ beforeEach(() => {
     avatarUrl: null,
   });
   mocks.getMyConsents.mockResolvedValue({ ok: true, consents: ALL_ON });
+  push.getMyPushAvailability.mockResolvedValue({ available: false });
+});
+
+describe("/profile/settings push on this device", () => {
+  it("CRITICAL: says push is not available yet when the server has no keys or no table", async () => {
+    await renderSettings();
+
+    expect(screen.getByRole("heading", { name: "Push on this device" })).toBeInTheDocument();
+    expect(screen.getByText("Push notifications are not available yet.")).toBeInTheDocument();
+  });
+
+  it("still offers the control when the consents could not be read", async () => {
+    mocks.getMyConsents.mockResolvedValue({ ok: false });
+    await renderSettings();
+
+    expect(screen.getByRole("heading", { name: "Push on this device" })).toBeInTheDocument();
+  });
 });
 
 describe("/profile/settings auth gate", () => {

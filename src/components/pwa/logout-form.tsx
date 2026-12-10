@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { unsubscribeThisDevice } from "@/features/push/client";
 import { forgetActiveUser } from "@/features/pwa/active-user";
 import { signOut } from "@/features/identity/actions";
 import { postUserCachePurge } from "@/lib/pwa/logout-purge";
@@ -65,6 +66,19 @@ export async function logOutAction(): Promise<void> {
   // session it names is already gone and a drain under it can only 401, which
   // the replay pauses on without spending an attempt.
   void forgetActiveUser();
+
+  // And stop push reaching this device (doc 41 section 5 as amended). A logged
+  // out phone showing the previous consumer's "Points added" on its lock screen
+  // is the same shared-device leak as the cached pages, by another route.
+  //
+  // This unsubscribes the BROWSER, which is the half that matters: afterwards
+  // the endpoint answers 404/410, and the notify.push worker deletes the row
+  // the first time it tries (src/workers/notify/push.ts). The row is not
+  // deleted from here because that needs the session this function is about to
+  // end, and a server call racing `signOut()` would lose as often as it won.
+  //
+  // NOT AWAITED, for the same reason as everything above it; never throws.
+  void unsubscribeThisDevice(typeof navigator === "undefined" ? undefined : navigator.serviceWorker);
 
   // Bare, and it stays bare. See the note above about redirect().
   await signOut();

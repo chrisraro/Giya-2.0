@@ -222,6 +222,39 @@ describe("LogoutForm", () => {
     expect(await listOutboxItems()).toHaveLength(1);
   });
 
+  it("CRITICAL: unsubscribes this device from push on the way out", async () => {
+    // A shared phone must not show the previous consumer's notifications on
+    // its lock screen after they have logged out.
+    const unsubscribe = vi.fn(async () => true);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        controller: null,
+        getRegistration: async () => ({
+          pushManager: {
+            getSubscription: async () => ({ endpoint: "https://fcm.googleapis.com/x", unsubscribe }),
+          },
+        }),
+      },
+    });
+
+    await logOutAction();
+
+    await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("CRITICAL: signs out anyway when the push unsubscribe never settles", async () => {
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { controller: null, getRegistration: () => new Promise(() => {}) },
+    });
+
+    await logOutAction();
+
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
   it("CRITICAL: forgets who was signed in, so a background drain stops", async () => {
     // The Background Sync replay runs with the app closed and reads this
     // record to decide whose rows it may touch. Leaving it set would let a
